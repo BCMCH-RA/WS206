@@ -481,7 +481,7 @@ void readBattery() {
   battPct = (present && i2cRead(0x34, 0xA4, &pct, 1)) ? (pct > 100 ? 100 : pct) : -1;
   battFlags = (present ? 1 : 0) | (chg ? 2 : 0) | (vbus ? 4 : 0);
 }
-// Large, high-contrast layout for elderly / low-vision patients: status banner, UHID, big clock, date.
+// Calm, uncluttered layout: logo + title, big LED-style clock, date, one status pill, UHID. Battery icon top right.
 void centerText(const String &s, int y, int size, uint16_t fg, uint16_t bg = BLACK) {
   while (size > 1 && (int)s.length() * 6 * size > LCD_W - 8) size--;      // shrink only if too wide
   gfx->fillRect(0, y, LCD_W, 8 * size + 6, bg);
@@ -489,12 +489,30 @@ void centerText(const String &s, int y, int size, uint16_t fg, uint16_t bg = BLA
   gfx->setCursor((LCD_W - (int)s.length() * 6 * size) / 2, y + 3);
   gfx->print(s);
 }
+void drawDigit(int x, int y, int w, int h, int t, int d, uint16_t col) {   // seven-segment digit with rounded bars; d < 0 = dash
+  static const uint8_t M[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };
+  uint8_t m = d >= 0 ? M[d] : 0x40;
+  gfx->fillRect(x, y, w, h, BLACK);
+  int r = t / 2, hv = h / 2 - 2;
+  if (m & 1)  gfx->fillRoundRect(x + 2, y, w - 4, t, r, col);
+  if (m & 64) gfx->fillRoundRect(x + 2, y + h / 2 - r, w - 4, t, r, col);
+  if (m & 8)  gfx->fillRoundRect(x + 2, y + h - t, w - 4, t, r, col);
+  if (m & 32) gfx->fillRoundRect(x, y + 2, t, hv, r, col);
+  if (m & 2)  gfx->fillRoundRect(x + w - t, y + 2, t, hv, r, col);
+  if (m & 16) gfx->fillRoundRect(x, y + h / 2, t, hv, r, col);
+  if (m & 4)  gfx->fillRoundRect(x + w - t, y + h / 2, t, hv, r, col);
+}
+void drawClock(const String &tm) {
+  const int w = 60, h = 100, t = 12, gap = 12, cw = 36, y = 184, x0 = (LCD_W - (4 * w + 2 * gap + cw)) / 2;
+  const int xs[4] = { x0, x0 + w + gap, x0 + 2 * w + gap + cw, x0 + 3 * w + 2 * gap + cw }, idx[4] = { 0, 1, 3, 4 };
+  for (int i = 0; i < 4; i++) { char ch = tm[idx[i]]; drawDigit(xs[i], y, w, h, t, (ch >= '0' && ch <= '9') ? ch - '0' : -1, WHITE); }
+  int cx = x0 + 2 * w + gap + (cw - t) / 2;
+  gfx->fillRect(cx, y + 28, t, t, WHITE); gfx->fillRect(cx, y + 60, t, t, WHITE);
+}
 void drawStatic() {
   gfx->fillScreen(BLACK);
-  gfx->draw16bitRGBBitmap(16, 6, logo_img, LOGO_W, LOGO_H);
-  gfx->setTextColor(WHITE, BLACK);
-  gfx->setTextSize(5); gfx->setCursor(140, 24); gfx->print("BCMCH");
-  gfx->setTextSize(4); gfx->setCursor(140, 72); gfx->print("Tremor");
+  gfx->draw16bitRGBBitmap((LCD_W - LOGO_W) / 2, 8, logo_img, LOGO_W, LOGO_H);
+  centerText("BCMCH Tremor", 124, 3, LTGREY);
 }
 void updateDisplay() {
   char d[24], t[8]; String date, tm;
@@ -505,33 +523,36 @@ void updateDisplay() {
     date = d; tm = t;
   } else { date = "Pair to sync time"; tm = "--:--"; }
   bool ble = bleStream, sd = sdRec;
-  String status, sub; uint16_t bg = DKGREY, fg = WHITE;
-  if (ble || sd) { status = "RECORDING"; sub = (ble && sd) ? "Phone + SD card" : sd ? "Saving to SD card" : "Live to phone"; bg = RED; }
-  else if (connected) { status = "CONNECTED"; sub = "Ready"; bg = GREEN; fg = BLACK; }
+  String status; uint16_t bg = 0x3186, fg = WHITE;                 // soft grey pill when idle
+  if (ble || sd) { status = "RECORDING"; bg = 0xC945; }
+  else if (connected) { status = "CONNECTED"; bg = 0x2E6E; fg = BLACK; }
   else if (advOn) {
     int rem = (int)((int32_t)(advUntil - millis()) / 1000); if (rem < 0) rem = 0;
-    char b[24]; snprintf(b, sizeof b, "PAIRING %d:%02d", rem / 60, rem % 60); status = b; sub = "Open the dashboard"; bg = BLUE;
-  } else { status = "PRESS BOOT"; sub = "to start pairing"; }
-  if (sub != lastSub || bg != lastBg) { gfx->fillRect(0, 122, LCD_W, 84, bg); centerText(sub, 168, 3, fg, bg); lastSub = sub; lastBg = bg; lastStatus = "#"; }
-  if (status != lastStatus) { centerText(status, 130, 4, fg, bg); lastStatus = status; }
-  String u = uhid;
-  if (u != lastUhid) {
-    centerText("Patient UHID", 214, 2, LTGREY);
-    centerText(u.length() ? u : String("not set"), 238, 5, u.length() ? WHITE : GREY);
-    lastUhid = u;
+    char b[24]; snprintf(b, sizeof b, "PAIRING %d:%02d", rem / 60, rem % 60); status = b; bg = 0x1B39;
+  } else status = "PRESS BOOT";
+  if (status != lastStatus) {
+    gfx->fillRect(0, 340, LCD_W, 68, BLACK);
+    gfx->fillRoundRect(35, 346, 340, 56, 28, bg);
+    int sz = 4; while (sz > 1 && (int)status.length() * 6 * sz > 300) sz--;
+    gfx->setTextSize(sz); gfx->setTextColor(fg, bg);
+    gfx->setCursor((LCD_W - (int)status.length() * 6 * sz) / 2, 346 + (56 - 8 * sz) / 2);
+    gfx->print(status); lastStatus = status;
   }
-  if (tm != lastTime) { centerText(tm, 296, 9, WHITE); lastTime = tm; }
-  if (date != lastDate) { centerText(date, 386, 4, LTGREY); lastDate = date; }
+  if (tm != lastTime) { drawClock(tm); lastTime = tm; }
+  if (date != lastDate) { centerText(date, 300, 3, timeSynced ? LTGREY : GREY); lastDate = date; }
+  String u = uhid, ul = u.length() ? String("UHID ") + u : String("UHID not set");
+  if (ul != lastUhid) { centerText(ul, 420, 3, u.length() ? WHITE : GREY); lastUhid = ul; }
   String msg = sdMsg;
-  if (msg != lastMsg) { centerText(msg, 440, 3, LTGREY); lastMsg = msg; }
-  int bp = battPct; bool chg = battFlags & 2;
-  String bs = bp < 0 ? String("--") : String(bp) + "%", bt = chg ? "charging" : (bp >= 0 && bp <= 15 ? "LOW" : "");
-  if (bs + bt != lastBattTxt) {
-    uint16_t c = chg ? GREEN : (bp >= 0 && bp <= 15 ? 0xF800 : WHITE);
-    gfx->fillRect(292, 16, 118, 100, BLACK); gfx->setTextColor(c, BLACK);
-    gfx->setTextSize(4); gfx->setCursor(402 - bs.length() * 24, 28); gfx->print(bs);
-    gfx->setTextSize(2); gfx->setCursor(402 - bt.length() * 12, 72); gfx->print(bt);
-    lastBattTxt = bs + bt;
+  if (msg != lastMsg) { centerText(msg, 462, 2, GREY); lastMsg = msg; }
+  int bp = battPct; bool chg = battFlags & 2, low = bp >= 0 && bp <= 15 && !chg;
+  String bs = bp < 0 ? String("--") : String(bp) + "%", key = bs + (chg ? "c" : "");
+  if (key != lastBattTxt) {
+    uint16_t c = chg ? 0x2E6E : (low ? 0xF800 : LTGREY);
+    gfx->fillRect(300, 8, 106, 62, BLACK);
+    gfx->drawRoundRect(344, 14, 46, 24, 5, c); gfx->fillRect(390, 21, 4, 10, c);
+    if (bp > 5) gfx->fillRoundRect(347, 17, (40 * bp) / 100 + 1, 18, 3, c);
+    gfx->setTextSize(2); gfx->setTextColor(c, BLACK); gfx->setCursor(402 - bs.length() * 12, 44); gfx->print(bs);
+    lastBattTxt = key;
   }
 }
 void wake() {
