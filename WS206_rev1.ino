@@ -418,6 +418,7 @@ class SrvCB : public NimBLEServerCallbacks {
   }
   void onDisconnect(NimBLEServer *s, NimBLEConnInfo &ci, int reason) override {
     connected = false; bleStream = false; connH = 0xFFFF; wakeReq = true;
+    Serial.printf("[ble] disconnected, reason %d (520 = link timeout, 531 = closed by the phone/PC), up %lus\n", reason, (unsigned long)(millis() / 1000));
     if (!idleDrop) advReq = true;               // normal disconnect: reopen the pairing window
     idleDrop = false;
   }

@@ -160,7 +160,7 @@ async function pair(){
     await d.startNotifications();
     connected=true; setState();
     await syncTime();
-    msg('Paired with '+dev.name+'. Device clock set from this computer.');
+    try{localStorage.setItem('bcmch-dev',dev.name)}catch(e){} msg('Paired with '+dev.name+'. Device clock set from this computer.');
   }catch(err){ msg(err.name==='NotFoundError'?'No device chosen. Press BOOT on the device to open pairing for 60 s, then tap Pair again.':'Pairing failed: '+err.message); connected=false; setState(); }
 }
 function onDisc(){
@@ -308,7 +308,7 @@ function download(){
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob(parts,{type:'text/csv'}));
   const d=new Date(startWall);
-  a.download=`${uh()}${dev&&dev.name?dev.name:"BCMCH"}_${d.getFullYear()}${p2(d.getMonth()+1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.csv`;
+  a.download=`${uh()}${dev&&dev.name?dev.name:(()=>{try{return localStorage.getItem('bcmch-dev')}catch(e){}})()||"BCMCH"}_${d.getFullYear()}${p2(d.getMonth()+1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.csv`;
   a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),5000);
   saved=true; flushDb();
 }
