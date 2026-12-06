@@ -476,7 +476,13 @@ void centerText(const String &s, int y, int size, uint16_t fg, uint16_t bg = BLA
   gfx->setCursor((LCD_W - (int)s.length() * 6 * size) / 2, y + 3);
   gfx->print(s);
 }
-void drawStatic() { gfx->fillScreen(BLACK); }
+void drawStatic() {
+  gfx->fillScreen(BLACK);
+  gfx->draw16bitRGBBitmap(16, 6, logo_img, LOGO_W, LOGO_H);
+  gfx->setTextColor(WHITE, BLACK);
+  gfx->setTextSize(5); gfx->setCursor(140, 24); gfx->print("BCMCH");
+  gfx->setTextSize(4); gfx->setCursor(140, 72); gfx->print("Tremor");
+}
 void updateDisplay() {
   char d[24], t[8]; String date, tm;
   if (timeSynced) {
@@ -493,18 +499,18 @@ void updateDisplay() {
     int rem = (int)((int32_t)(advUntil - millis()) / 1000); if (rem < 0) rem = 0;
     char b[24]; snprintf(b, sizeof b, "PAIRING %d:%02d", rem / 60, rem % 60); status = b; sub = "Open the dashboard"; bg = BLUE;
   } else { status = "PRESS BOOT"; sub = "to start pairing"; }
-  if (sub != lastSub || bg != lastBg) { gfx->fillRect(0, 0, LCD_W, 112, bg); centerText(sub, 72, 3, fg, bg); lastSub = sub; lastBg = bg; lastStatus = "#"; }
-  if (status != lastStatus) { centerText(status, 22, 5, fg, bg); lastStatus = status; }
+  if (sub != lastSub || bg != lastBg) { gfx->fillRect(0, 122, LCD_W, 84, bg); centerText(sub, 168, 3, fg, bg); lastSub = sub; lastBg = bg; lastStatus = "#"; }
+  if (status != lastStatus) { centerText(status, 130, 4, fg, bg); lastStatus = status; }
   String u = uhid;
   if (u != lastUhid) {
-    centerText("Patient UHID", 128, 3, LTGREY);
-    centerText(u.length() ? u : String("not set"), 164, 5, u.length() ? WHITE : GREY);
+    centerText("Patient UHID", 214, 2, LTGREY);
+    centerText(u.length() ? u : String("not set"), 238, 5, u.length() ? WHITE : GREY);
     lastUhid = u;
   }
-  if (tm != lastTime) { centerText(tm, 235, 10, WHITE); lastTime = tm; }
-  if (date != lastDate) { centerText(date, 345, 4, LTGREY); lastDate = date; }
+  if (tm != lastTime) { centerText(tm, 296, 9, WHITE); lastTime = tm; }
+  if (date != lastDate) { centerText(date, 386, 4, LTGREY); lastDate = date; }
   String msg = sdMsg;
-  if (msg != lastMsg) { centerText(msg, 410, 3, LTGREY); lastMsg = msg; }
+  if (msg != lastMsg) { centerText(msg, 440, 3, LTGREY); lastMsg = msg; }
 }
 void wake() {
   offAt = millis() + SCREEN_ON_MS;
@@ -571,8 +577,14 @@ void setup() {
   ctrl->setCallbacks(new CtrlCB());
   svc->start();
   NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
-  adv->addServiceUUID(SVC_UUID); adv->setName(devName); adv->enableScanResponse(true);
-  adv->setMinInterval(640); adv->setMaxInterval(640);           // 400 ms
+  // Name goes in the main advertising packet (always seen); the 128-bit service UUID goes in the scan response.
+  NimBLEAdvertisementData advData, scanData;
+  advData.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
+  advData.setName(devName);
+  scanData.addServiceUUID(SVC_UUID);
+  adv->setAdvertisementData(advData); adv->setScanResponseData(scanData);
+  adv->enableScanResponse(true);
+  adv->setMinInterval(160); adv->setMaxInterval(240);           // 100-150 ms, only during the 60 s pairing window
   adv->start(); advOn = true; advUntil = millis() + PAIR_WINDOW_MS; lastActive = millis();
 
   xTaskCreatePinnedToCore(imuTask, "imu", 4096, nullptr, 5, nullptr, 1);
