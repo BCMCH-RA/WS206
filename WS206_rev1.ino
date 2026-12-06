@@ -46,7 +46,8 @@
 #include "driver/rtc_io.h"
 #include "logo.h"
 #include "esp_mac.h"
-RTC_DATA_ATTR char uhid[24] = "";   // patient UHID set by the dashboard (kept through deep sleep, cleared on power loss)
+RTC_DATA_ATTR char uhid[24] = "";
+RTC_DATA_ATTR time_t uhidSet = 0;   // when the UHID was set; it is cleared after 12 h so it cannot be carried to the next patient   // patient UHID set by the dashboard (kept through deep sleep, cleared on power loss)
 volatile int battPct = -1; volatile uint8_t battFlags = 0; int battMv = 0;   // flags: 1 battery present, 2 charging, 4 USB power
 NimBLECharacteristic *battChr = nullptr;
 #define BATT_UUID "b3c10003-7a21-4e6f-9d3a-0b5c1e7a9f01"   // BLE: [percent (255 = none), flags]
@@ -445,7 +446,7 @@ class CtrlCB : public NimBLECharacteristicCallbacks {
     else if (d[0] == 0x05) {            // set patient UHID: 0x05 + ASCII (letters, digits, -), empty = clear
       char b[24]; size_t n = 0;
       for (size_t i = 1; i < v.length() && n < 20; i++) if (isalnum(d[i]) || d[i] == '-') b[n++] = (char)d[i];
-      b[n] = 0; memcpy(uhid, b, n + 1);
+      b[n] = 0; memcpy(uhid, b, n + 1); uhidSet = time(nullptr);
     }
     else if (d[0] == 0x04) sleepReq = true;
   }
@@ -610,6 +611,12 @@ void setup() {
   sdQ = xQueueCreate(100, sizeof(Chunk));       // about 6 s of buffering for SD write stalls
 
   makeDevName(); NimBLEDevice::init(devName);
+  // ---- Optional passkey pairing (DISABLED for now). To enable, uncomment these three lines, then add
+  // ---- NIMBLE_PROPERTY::READ_ENC / WRITE_ENC to the characteristics below, and show the code on the screen.
+  // ---- (Names are for NimBLE-Arduino 2.x; check them against your installed version.)
+  // NimBLEDevice::setSecurityAuth(true, true, true);           // bonding + MITM + secure connections
+  // NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);    // module shows a 6-digit code, you type it in the browser
+  // NimBLEDevice::setSecurityPasskey(random(100000, 999999));  // new random code each time; display it on the AMOLED
   NimBLEDevice::setMTU(247);
   NimBLEServer *srv = NimBLEDevice::createServer();
   srv->setCallbacks(new SrvCB());
@@ -692,6 +699,7 @@ void loop() {
   static uint32_t lastBattRead = 0;
   if (lastBattRead == 0 || now - lastBattRead >= 10000) {         // battery check every 10 s
     lastBattRead = now ? now : 1; readBattery();
+    if (uhid[0] && timeSynced && time(nullptr) - uhidSet > 12 * 3600) uhid[0] = 0;
     if (battChr) { uint8_t b[2] = { (uint8_t)(battPct < 0 ? 255 : battPct), battFlags }; battChr->setValue(b, 2); if (connected) battChr->notify(); }
     if (sdRec && battPct >= 0 && battPct <= 5 && !(battFlags & 2)) sdCmdStop = true;   // close the SD file cleanly before the battery dies
   }

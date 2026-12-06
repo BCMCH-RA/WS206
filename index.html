@@ -103,7 +103,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
     <div class="leg"><i style="background:var(--ax)"></i>X<i style="background:var(--ay)"></i>Y<i style="background:var(--az)"></i>Z</div>
     <h2 style="margin-top:12px">Latest samples</h2><div class="tw"><table id="tbl"></table></div>
   </details>
-  <section class="card"><label for="uhid">UHID (added to the CSV file name; letters, digits and - only)</label><input id="uhid" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px;font:inherit;margin-top:4px"><p style="margin:10px 0 0"><a id="rpt" href="report.html" target="_blank" rel="noopener">Open report page (medicines, PDF report)</a></p></section>
+  <section class="card"><label for="uhid">UHID (added to the CSV file name; letters, digits and - only)</label><input id="uhid" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px;font:inherit;margin-top:4px"><p style="margin:10px 0 0"><select id="wrist" style="padding:8px;font:inherit"><option value="">Wrist: not set</option><option value="L">Left wrist</option><option value="R">Right wrist</option></select></p><p style="margin:10px 0 0"><a id="rpt" href="report.html" target="_blank" rel="noopener">Open report page (medicines, PDF report)</a></p></section>
   <div class="note" style="text-align:center">Dashboard v6 · battery build</div>
 </main>
 <dialog id="dlg"><p id="dq" style="margin:0;white-space:pre-line"></p><div class="dbtn"><button id="dN">Cancel</button><button id="dY">OK</button></div></dialog>
@@ -209,7 +209,7 @@ async function startRec(){
 async function stopRec(){
   try{ await send([3]); }catch(e){}
   recording=false; releaseLock(); clearInterval(flushTimer); flushDb(); setState(); refresh();
-  msg(`Stopped. ${total.toLocaleString()} samples, ${lost} lost.`);
+  msg(`Stopped. ${total.toLocaleString()} samples, ${lost} lost.${total&&lost/total>.02?' Warning: more than 2% of samples were lost, so this recording may be unreliable.':''}`);
 }
 
 function onData(ev){
@@ -298,6 +298,7 @@ function localIso(ms){
   const d=new Date(ms), o=-d.getTimezoneOffset(), a=Math.abs(o);
   return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+'T'+p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSeconds())+'.'+String(d.getMilliseconds()).padStart(3,'0')+(o>=0?'+':'-')+p2(Math.floor(a/60))+':'+p2(a%60);
 }
+const wr=()=>{const v=$('wrist').value;return v?'_'+v:''};
 const uh=()=>{const v=($('uhid').value||'').replace(/[^A-Za-z0-9-]/g,'');return v?v+'_':''};
 function download(){
   const b=period();                         // evenly spaced timestamps from the fitted sample period
@@ -315,7 +316,7 @@ function download(){
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob(parts,{type:'text/csv'}));
   const d=new Date(startWall);
-  a.download=`${uh()}${dev&&dev.name?dev.name:(()=>{try{return localStorage.getItem('bcmch-dev')}catch(e){}})()||"BCMCH"}_${d.getFullYear()}${p2(d.getMonth()+1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.csv`;
+  a.download=`${uh()}${dev&&dev.name?dev.name:(()=>{try{return localStorage.getItem('bcmch-dev')}catch(e){}})()||"BCMCH"}${wr()}_${d.getFullYear()}${p2(d.getMonth()+1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.csv`;
   a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),5000);
   saved=true; flushDb();
 }
