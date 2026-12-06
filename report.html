@@ -1,0 +1,137 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BCMCH Tremor Report</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+:root{--bg:#f4f6f8;--c:#fff;--t:#18222d;--m:#566474;--b:#d3dae2;--a:#0a62b8}
+@media(prefers-color-scheme:dark){:root{--bg:#0f141a;--c:#171e27;--t:#e5eaf0;--m:#95a1b0;--b:#2a3542;--a:#5ba6ff}}
+body{margin:0;background:var(--bg);color:var(--t);font:15px/1.5 system-ui,sans-serif}
+main{max-width:860px;margin:auto;padding:16px}
+.card{background:var(--c);border:1px solid var(--b);border-radius:8px;padding:14px;margin:12px 0}
+h1{font-size:21px;margin:6px 0}h2{font-size:15px;margin:10px 0 4px}
+.warn{border-left:4px solid #d98200;padding:6px 12px;color:var(--m);font-size:13px;background:var(--c)}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.row{display:grid;grid-template-columns:2fr 1.2fr 1.6fr auto;gap:6px;margin-bottom:6px;align-items:end}
+label{font-size:12px;color:var(--m);display:block}
+input,select,button{font:inherit;padding:7px;border:1px solid var(--b);border-radius:6px;background:var(--c);color:var(--t);width:100%;box-sizing:border-box}
+button{width:auto;cursor:pointer;background:var(--a);color:#fff;border:0;padding:8px 14px}
+button.s{background:none;color:var(--a);border:1px solid var(--a)}button:disabled{opacity:.45}
+canvas{width:100%;height:auto;border:1px solid var(--b);border-radius:6px}
+.m{color:var(--m);font-size:13px;margin:4px 0}
+@media(max-width:600px){.row{grid-template-columns:1fr 1fr}}
+</style></head><body><main>
+<h1>BCMCH Tremor: provisional report builder</h1>
+<p class="warn">Everything is processed in this browser; nothing is uploaded. Reports are provisional and must be validated by a trained physician.</p>
+<div class="card"><h2>Patient</h2><div class="g">
+<div><label>UHID</label><input id="uhid"></div><div><label>Name</label><input id="pn"></div>
+<div><label>Age</label><input id="age" type="number" min="0"></div>
+<div><label>Sex</label><select id="sex"><option>Male</option><option>Female</option><option>Other</option></select></div></div></div>
+<div class="card"><h2>Medicine doses</h2><p class="m">One row per medicine. Rows with the same time are analysed as taken together. Add every dose given across all recording days.</p>
+<div id="meds"></div><button class="s" id="addMed">Add dose</button></div>
+<div class="card"><h2>Recordings</h2><p class="m">Select all CSV files together (dashboard downloads or SD card). Sessions may be on different days and either wrist.</p>
+<input id="files" type="file" accept=".csv" multiple><div id="sess"></div></div>
+<div class="card"><div class="g"><div><label>Signal</label><select id="sig"><option value="a">Accelerometer (mg)</option><option value="g">Gyroscope (dps)</option></select></div>
+<div><label>Hours analysed after each dose</label><input id="hrs" type="number" value="6" min="1" max="12"></div></div>
+<p><button id="go">Analyse</button> <button id="pdf" disabled>Download PDF</button></p><div id="out"></div></div>
+</main><script>
+const $=id=>document.getElementById(id),BAND=[3,12],NSEG=512,WIN=30,THR=.8,BIN=6e5;
+let sess=[],res=[];
+const fmt=ms=>new Date(ms).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'});
+const med=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
+function addMed(){const d=document.createElement('div');d.className='row';
+ d.innerHTML='<div><label>Medicine</label><input class="mn"></div><div><label>Dose</label><input class="md" placeholder="100/25 mg"></div><div><label>Date and time taken</label><input class="mt" type="datetime-local"></div><button class="s" title="Remove">x</button>';
+ d.querySelector('button').onclick=()=>d.remove();$('meds').append(d)}
+$('addMed').onclick=addMed;addMed();
+{const m=location.hash.match(/uhid=([A-Za-z0-9-]+)/);if(m)$('uhid').value=m[1]}
+function fft(re,im){const n=re.length;
+ for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]]}}
+ for(let l=2;l<=n;l<<=1){const a=-2*Math.PI/l,wr=Math.cos(a),wi=Math.sin(a);
+  for(let i=0;i<n;i+=l){let cr=1,ci=0;for(let k=0;k<l/2;k++){const u=i+k,v=u+l/2,xr=re[v]*cr-im[v]*ci,xi=re[v]*ci+im[v]*cr;
+   re[v]=re[u]-xr;im[v]=im[u]-xi;re[u]+=xr;im[u]+=xi;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}}}
+const HW=Float64Array.from({length:NSEG},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/(NSEG-1))),SW=HW.reduce((s,w)=>s+w*w,0);
+// Welch PSD of a 30 s window, summed over x,y,z, integrated over 3-12 Hz -> RMS amplitude and peak frequency
+function winMetric(ch,fs,n){const df=fs/NSEG,k0=Math.ceil(BAND[0]/df),k1=Math.floor(BAND[1]/df),out={};
+ for(const [key,o] of [['a',0],['g',3]]){const P=new Float64Array(k1+1);let cnt=0;
+  for(let s=0;s+NSEG<=n;s+=NSEG/2,cnt++)for(let c=o;c<o+3;c++){const x=ch[c],re=new Float64Array(NSEG),im=new Float64Array(NSEG);let mu=0;
+   for(let i=0;i<NSEG;i++)mu+=x[s+i];mu/=NSEG;for(let i=0;i<NSEG;i++)re[i]=(x[s+i]-mu)*HW[i];
+   fft(re,im);for(let k=k0;k<=k1;k++)P[k]+=2*(re[k]*re[k]+im[k]*im[k])/(fs*SW)}
+  let pw=0,pk=k0;for(let k=k0;k<=k1;k++){pw+=P[k]/cnt*df;if(P[k]>P[pk])pk=k}
+  out['r'+key]=Math.sqrt(pw)*(key=='a'?1000:1);out['f'+key]=pk*df}
+ return out}
+async function parse(file){
+ const s={name:file.name,side:'',w:[],n:0,dev:(file.name.match(/BCMCH-[0-9A-F]{6}/)||[''])[0],uhid:(file.name.match(/^(.+?)_BCMCH-[0-9A-F]{6}_/)||[0,''])[1]};
+ let buf=[[],[],[],[],[],[]],wi=-1,tw0=0,tl=0,wall0=null,carry='';
+ const flush=()=>{const n=buf[0].length;if(n>=NSEG*2&&tl>tw0){const fs=(n-1)/(tl-tw0),m=winMetric(buf,fs,n);m.t=wall0+(tw0+tl)/2*1000;s.w.push(m);s.fs=fs}buf=[[],[],[],[],[],[]]};
+ function row(l){const f=l.split(',');if(f.length<9||f[0]=='sample')return;const t=+f[1];
+  if(wall0===null){wall0=Date.parse(f[2])-t*1000;if(isNaN(wall0)){s.bad=true;wall0=0}s.t0=wall0+t*1000}
+  const w=Math.floor(t/WIN);if(w!==wi){if(wi>=0)flush();wi=w;tw0=t}
+  for(let c=0;c<6;c++)buf[c].push(+f[3+c]);tl=t;s.n++;s.tEnd=wall0+t*1000}
+ const rd=file.stream().pipeThrough(new TextDecoderStream()).getReader();
+ for(;;){const {value,done}=await rd.read();if(done)break;const L=(carry+value).split('\n');carry=L.pop();for(const l of L)row(l)}
+ row(carry);flush();return s}
+$('files').onchange=async e=>{sess=[];$('sess').innerHTML='<p class="m">Reading files...</p>';
+ for(const f of e.target.files)sess.push(await parse(f));const u=sess.find(s=>s.uhid);if(u&&!$('uhid').value.trim())$('uhid').value=u.uhid;drawSess()};
+function drawSess(){$('sess').innerHTML='';sess.forEach(s=>{const d=document.createElement('div');d.className='row';d.style.gridTemplateColumns='3fr 1fr';
+ const i=document.createElement('div');i.className='m';
+ i.textContent=s.name+(s.bad?': no valid clock time in this file, it cannot be used':': '+fmt(s.t0)+' to '+fmt(s.tEnd)+', '+s.w.length+' windows, '+Math.round(s.fs||0)+' Hz'+(s.dev?', '+s.dev:''));
+ const w=document.createElement('div');w.innerHTML='<label>Worn on</label><select><option value="">Select</option><option>Left</option><option>Right</option></select>';
+ const sel=w.querySelector('select');sel.onchange=()=>s.side=sel.value;d.append(i,w);$('sess').append(d)})}
+function events(){const g={};[...document.querySelectorAll('#meds .row')].map(r=>({n:r.querySelector('.mn').value.trim(),d:r.querySelector('.md').value.trim(),t:Date.parse(r.querySelector('.mt').value)}))
+ .filter(x=>x.n&&!isNaN(x.t)).forEach(x=>(g[x.t]??=[]).push(x));
+ return Object.keys(g).map(Number).sort((a,b)=>a-b).map(t=>({t,label:g[t].map(x=>x.n+(x.d?' '+x.d:'')).join(' + ')}))}
+function interpret(B,pts){const post=pts.filter(p=>p.m>0),r={last:post[post.length-1].m};
+ r.lo=post.reduce((a,p)=>p.v<a.v?p:a);if(B==null)return r;r.red=(1-r.lo.v/B)*100;
+ const on=post.find(p=>p.v<=THR*B);if(!on){r.resp=false;return r}
+ r.resp=true;r.onset=on.m;const wo=post.find(p=>p.m>on.m&&p.v>=THR*B);
+ if(wo){r.wo=wo.m;r.gap=wo.m-post[post.indexOf(wo)-1].m>10}return r}
+function analyse(){const key=$('sig').value,u=key=='a'?'mg':'dps',H=+$('hrs').value*36e5,ev=events();res=[];
+ for(const side of [...new Set(sess.filter(s=>!s.bad).map(s=>s.side))]){
+  const W=sess.filter(s=>s.side==side&&!s.bad).flatMap(s=>s.w).map(w=>({t:w.t,v:w['r'+key],f:w['f'+key]}));
+  ev.forEach((e,i)=>{const end=Math.min(i+1<ev.length?ev[i+1].t:1e18,e.t+H),X=W.filter(w=>w.t>=e.t-18e5&&w.t<end);
+   if(!X.some(w=>w.t>=e.t))return;const pre=X.filter(w=>w.t<e.t),B=pre.length>=3?med(pre.map(w=>w.v)):null,bins={};
+   X.forEach(w=>(bins[Math.floor((w.t-e.t)/BIN)]??=[]).push(w));
+   const pts=Object.keys(bins).map(Number).sort((a,b)=>a-b).map(k=>({m:k*10+5,v:med(bins[k].map(w=>w.v)),f:med(bins[k].map(w=>w.f))}));
+   res.push({e,side,u,B,pts,prev:i?(e.t-ev[i-1].t)/6e4:null,...interpret(B,pts)})})}}
+function text(r){const f=x=>x.toFixed(x<10?2:1),a=[];
+ if(r.B==null)return 'No usable pre-dose recording (about 1.5 min or more within 30 min before the dose) on this wrist, so change from baseline cannot be calculated. Lowest 10-min median after the dose was '+f(r.lo.v)+' '+r.u+' at about '+r.lo.m+' min.';
+ a.push('Pre-dose baseline '+f(r.B)+' '+r.u+'. Lowest post-dose value '+f(r.lo.v)+' '+r.u+' ('+(r.red>=0?'-':'+')+Math.abs(r.red).toFixed(0)+'%) at about '+r.lo.m+' min.');
+ if(!r.resp)a.push('No response by the provisional criterion: tremor never fell to 80% of baseline or lower.');
+ else if(r.wo!=null)a.push('Tremor fell to 80% of baseline or lower by about '+r.onset+' min and returned to 80% of baseline or higher at about '+r.wo+' min (benefit lasted roughly '+(r.wo-r.onset)+' min).'+(r.gap?' A gap in the recording around this time makes the wear-off time uncertain.':''));
+ else a.push('Tremor fell to 80% of baseline or lower by about '+r.onset+' min and had not returned to that level when recording ended at about '+r.last+' min: benefit lasted at least '+(r.last-r.onset)+' min; wear-off not observed.');
+ if(r.prev!=null&&r.prev<240)a.push('Baseline may be affected by an earlier dose taken '+Math.round(r.prev)+' min before.');
+ return a.join(' ')}
+const cl=v=>v.replace(/[^A-Za-z0-9-]/g,'').toLowerCase(),st=ms=>{const d=new Date(ms),p=n=>String(n).padStart(2,'0');return ''+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())};
+const title=r=>r.side+' wrist: '+r.e.label+' ('+fmt(r.e.t)+')';
+function chart(r,cv){const W=cv.width=900,Hh=cv.height=320,x=cv.getContext('2d'),pl=62,pr=14,pt=14,pb=42,xs=r.pts.map(p=>p.m),
+ x0=Math.min(-30,...xs),x1=Math.max(60,...xs),ym=Math.max(...r.pts.map(p=>p.v),r.B||0)*1.15||1,
+ X=m=>pl+(m-x0)/(x1-x0)*(W-pl-pr),Y=v=>Hh-pb-v/ym*(Hh-pb-pt);
+ x.fillStyle='#fff';x.fillRect(0,0,W,Hh);x.font='13px sans-serif';x.strokeStyle='#999';x.fillStyle='#333';x.lineWidth=1;x.strokeRect(pl,pt,W-pl-pr,Hh-pb-pt);
+ for(let m=Math.ceil(x0/60)*60;m<=x1;m+=60)x.fillText(m,X(m)-10,Hh-pb+16);
+ for(let i=0;i<=4;i++)x.fillText((ym*i/4).toFixed(ym<10?2:0),4,Y(ym*i/4)+4);
+ x.fillText('Minutes from dose (0 = medicine taken)',pl+200,Hh-6);x.fillText(r.u+' RMS, 3-12 Hz',4,12);
+ x.strokeStyle='#555';x.beginPath();x.moveTo(X(0),pt);x.lineTo(X(0),Hh-pb);x.stroke();
+ if(r.B!=null){x.setLineDash([6,4]);x.strokeStyle='#444';x.beginPath();x.moveTo(pl,Y(r.B));x.lineTo(W-pr,Y(r.B));x.stroke();
+  x.setLineDash([2,3]);x.strokeStyle='#c0392b';x.beginPath();x.moveTo(pl,Y(THR*r.B));x.lineTo(W-pr,Y(THR*r.B));x.stroke();x.setLineDash([]);
+  x.fillStyle='#c0392b';x.fillText('80% of baseline',W-pr-105,Y(THR*r.B)-5)}
+ x.strokeStyle=x.fillStyle='#0a62b8';x.lineWidth=2;x.beginPath();r.pts.forEach((p,i)=>x[i?'lineTo':'moveTo'](X(p.m),Y(p.v)));x.stroke();
+ r.pts.forEach(p=>{x.beginPath();x.arc(X(p.m),Y(p.v),3,0,7);x.fill()})}
+$('go').onclick=()=>{const o=$('out');o.innerHTML='';$('pdf').disabled=true;
+ if(!sess.length||sess.some(s=>!s.bad&&!s.side)){o.textContent='Load the recordings and choose the wrist for each one.';return}
+ const mm=sess.filter(s=>s.uhid&&cl(s.uhid)!=cl($('uhid').value));if(mm.length){o.textContent='UHID mismatch: the file name says a different patient from the form ('+mm.map(s=>s.name).join(', ')+'). Check before continuing.';return}
+ if(!events().length){o.textContent='Enter at least one medicine with its date and time.';return}
+ analyse();if(!res.length){o.textContent='No recording falls after a dose time. Check the dates, times and time zone.';return}
+ res.forEach(r=>{const h=document.createElement('h2'),c=document.createElement('canvas'),p=document.createElement('p');h.textContent=title(r);chart(r,c);p.textContent=text(r);p.className='m';o.append(h,c,p)});
+ $('pdf').disabled=false};
+$('pdf').onclick=()=>{const d=new jspdf.jsPDF({unit:'mm',format:'a4'});let y=16;
+ const T=(s,z=10,b=0,g=5)=>{d.setFont('helvetica',b?'bold':'normal');d.setFontSize(z);for(const l of d.splitTextToSize(String(s),180)){if(y>272){d.addPage();y=16}d.text(l,15,y);y+=g}};
+ T('Tremor Assessment - Provisional Report',16,1,8);T('Generated '+fmt(Date.now())+'. BCMCH wrist IMU tremor recorder.',9);y+=2;
+ T('Patient: '+$('pn').value+'   UHID: '+$('uhid').value+'   Age: '+$('age').value+'   Sex: '+$('sex').value,11,1,6);y+=2;
+ T('Medicine doses',11,1,6);events().forEach(e=>T(fmt(e.t)+'  -  '+e.label));y+=2;
+ T('Recordings',11,1,6);sess.filter(s=>!s.bad).forEach(s=>T(s.name+'  |  '+s.side+' wrist  |  '+fmt(s.t0)+' to '+fmt(s.tEnd)+(s.dev?'  |  '+s.dev:'')));y+=3;
+ T('Results by dose and wrist',11,1,6);
+ res.forEach(r=>{if(y>200){d.addPage();y=16}T(title(r),10,1,6);const c=document.createElement('canvas');chart(r,c);d.addImage(c.toDataURL('image/png'),'PNG',15,y,180,64);y+=68;T(text(r));y+=4});
+ T('Method and limitations',11,1,6);
+ T('Tremor metric: RMS amplitude of the combined x, y, z signal in the 3-12 Hz band (Welch spectrum of 30-s windows; accelerometer in mg or gyroscope in dps), so wrist side does not change the value. Windows are summarised as 10-minute medians relative to each dose time. Baseline is the median of the 30 min before the dose on the same wrist. Benefit starts when tremor falls to 80% of baseline or lower and wears off when it returns to 80% or higher. Voluntary movement is not separated from tremor. A later dose ends the analysis window of the earlier one. Values are not comparable between wrists, devices or signals. This report is not a diagnosis.',9,0,4.2);
+ const n=d.getNumberOfPages();for(let i=1;i<=n;i++){d.setPage(i);d.setFontSize(8);d.setTextColor(180,0,0);d.text('PROVISIONAL: automatically generated; must be validated by a trained physician before clinical use.   Page '+i+'/'+n,15,290)}
+ d.save('Tremor_'+(cl($('uhid').value)||'report')+'_'+st(Math.min(...sess.filter(s=>!s.bad).map(s=>s.t0)))+'.pdf')};
+</script></body></html>

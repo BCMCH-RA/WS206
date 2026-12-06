@@ -102,7 +102,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
     <div class="leg"><i style="background:var(--ax)"></i>X<i style="background:var(--ay)"></i>Y<i style="background:var(--az)"></i>Z</div>
     <h2 style="margin-top:12px">Latest samples</h2><div class="tw"><table id="tbl"></table></div>
   </details>
-  <section class="card"><label for="uhid">UHID (added to the CSV file name; letters, digits and - only)</label><input id="uhid" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px;font:inherit;margin-top:4px"></section>
+  <section class="card"><label for="uhid">UHID (added to the CSV file name; letters, digits and - only)</label><input id="uhid" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px;font:inherit;margin-top:4px"><p style="margin:10px 0 0"><a id="rpt" href="report.html" target="_blank" rel="noopener">Open report page (medicines, PDF report)</a></p></section>
   <div class="note" style="text-align:center">Dashboard v6 · battery build</div>
 </main>
 <dialog id="dlg"><p id="dq" style="margin:0;white-space:pre-line"></p><div class="dbtn"><button id="dN">Cancel</button><button id="dY">OK</button></div></dialog>
@@ -136,6 +136,7 @@ function setState(){
 async function send(bytes){ if(ctrl) await ctrl.writeValue(new Uint8Array(bytes)); }
 async function sendUhid(){ if(!ctrl) return; const v=($('uhid').value||'').replace(/[^A-Za-z0-9-]/g,'').slice(0,20); try{ await send([5,...new TextEncoder().encode(v)]); }catch(e){} }
 $('uhid').addEventListener('change',sendUhid);
+$('uhid').addEventListener('input',()=>{const v=($('uhid').value||'').replace(/[^A-Za-z0-9-]/g,'');$('rpt').href='report.html'+(v?'#uhid='+v:'')});   // hash is never sent to the server
 async function syncTime(){
   const loc=Date.now()-new Date().getTimezoneOffset()*60000;       // local time as epoch
   const s=Math.floor(loc/1000), ms=loc%1000;
