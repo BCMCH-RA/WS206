@@ -47,6 +47,9 @@
 #include "logo.h"
 #include "esp_mac.h"
 RTC_DATA_ATTR char uhid[24] = "";   // patient UHID set by the dashboard (kept through deep sleep, cleared on power loss)
+volatile int battPct = -1; volatile uint8_t battFlags = 0; int battMv = 0;   // flags: 1 battery present, 2 charging, 4 USB power
+NimBLECharacteristic *battChr = nullptr;
+#define BATT_UUID "b3c10003-7a21-4e6f-9d3a-0b5c1e7a9f01"   // BLE: [percent (255 = none), flags]
 char devName[16] = "BCMCH-Tremor";   // becomes BCMCH-XXXXXX (last 3 bytes of the chip MAC) so each module is unique
 
 // ---------- Pins (Waveshare ESP32-S3-Touch-AMOLED-2.06) ----------
@@ -450,7 +453,7 @@ class CtrlCB : public NimBLECharacteristicCallbacks {
 
 // ---------- Display ----------
 const uint16_t BLACK = 0x0000, WHITE = 0xFFFF, RED = 0xE125, GREY = 0x8C71, GREEN = 0x07E0;
-String lastDate, lastTime, lastStatus, lastMsg, lastSub, lastUhid;
+String lastDate, lastTime, lastStatus, lastMsg, lastSub, lastUhid, lastBattTxt;
 uint16_t lastBg = 0;
 const uint16_t BLUE = 0x041F, LTGREY = 0xC618, DKGREY = 0x2104;
 
@@ -468,6 +471,16 @@ void panelOff() {
 #endif
 }
 void makeDevName() { uint8_t m[6]; esp_efuse_mac_get_default(m); snprintf(devName, sizeof devName, "BCMCH-%02X%02X%02X", m[3], m[4], m[5]); }
+// AXP2101 power chip (I2C 0x34): battery percent from its fuel gauge, charging state, USB present, voltage.
+void readBattery() {
+  uint8_t s1, s2, pct = 0, adc = 0, v[2];
+  if (!i2cRead(0x34, 0x00, &s1, 1) || !i2cRead(0x34, 0x01, &s2, 1)) { battPct = -1; battFlags = 0; return; }
+  if (i2cRead(0x34, 0x30, &adc, 1) && !(adc & 1)) { adc |= 1; i2cWrite(0x34, 0x30, &adc, 1); }   // enable battery-voltage ADC
+  bool present = s1 & 0x08, vbus = s1 & 0x20, chg = (s2 & 0x60) == 0x20;
+  if (i2cRead(0x34, 0x34, v, 2)) battMv = ((v[0] & 0x1F) << 8) | v[1];
+  battPct = (present && i2cRead(0x34, 0xA4, &pct, 1)) ? (pct > 100 ? 100 : pct) : -1;
+  battFlags = (present ? 1 : 0) | (chg ? 2 : 0) | (vbus ? 4 : 0);
+}
 // Large, high-contrast layout for elderly / low-vision patients: status banner, UHID, big clock, date.
 void centerText(const String &s, int y, int size, uint16_t fg, uint16_t bg = BLACK) {
   while (size > 1 && (int)s.length() * 6 * size > LCD_W - 8) size--;      // shrink only if too wide
@@ -511,12 +524,21 @@ void updateDisplay() {
   if (date != lastDate) { centerText(date, 386, 4, LTGREY); lastDate = date; }
   String msg = sdMsg;
   if (msg != lastMsg) { centerText(msg, 440, 3, LTGREY); lastMsg = msg; }
+  int bp = battPct; bool chg = battFlags & 2;
+  String bs = bp < 0 ? String("--") : String(bp) + "%", bt = chg ? "charging" : (bp >= 0 && bp <= 15 ? "LOW" : "");
+  if (bs + bt != lastBattTxt) {
+    uint16_t c = chg ? GREEN : (bp >= 0 && bp <= 15 ? 0xF800 : WHITE);
+    gfx->fillRect(292, 16, 118, 100, BLACK); gfx->setTextColor(c, BLACK);
+    gfx->setTextSize(4); gfx->setCursor(402 - bs.length() * 24, 28); gfx->print(bs);
+    gfx->setTextSize(2); gfx->setCursor(402 - bt.length() * 12, 72); gfx->print(bt);
+    lastBattTxt = bs + bt;
+  }
 }
 void wake() {
   offAt = millis() + SCREEN_ON_MS;
   if (!screenOn) {
     panelOn();
-    lastDate = lastTime = lastStatus = lastMsg = lastSub = lastUhid = "#"; lastBg = 0x1234;   // force a full refresh
+    lastDate = lastTime = lastStatus = lastMsg = lastSub = lastUhid = lastBattTxt = "#"; lastBg = 0x1234;   // force a full refresh
     updateDisplay();
     gfx->setBrightness(SCREEN_BRIGHTNESS);
     screenOn = true;
@@ -575,6 +597,8 @@ void setup() {
   dataChr = svc->createCharacteristic(DATA_UUID, NIMBLE_PROPERTY::NOTIFY);
   NimBLECharacteristic *ctrl = svc->createCharacteristic(CTRL_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
   ctrl->setCallbacks(new CtrlCB());
+  battChr = svc->createCharacteristic(BATT_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+  { uint8_t z[2] = { 255, 0 }; battChr->setValue(z, 2); }
   svc->start();
   NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
   // Name goes in the main advertising packet (always seen); the 128-bit service UUID goes in the scan response.
@@ -644,10 +668,16 @@ void loop() {
     if (!connected && !advOn && !screenOn) goToSleep();
   }
 
+  static uint32_t lastBattRead = 0;
+  if (lastBattRead == 0 || now - lastBattRead >= 10000) {         // battery check every 10 s
+    lastBattRead = now ? now : 1; readBattery();
+    if (battChr) { uint8_t b[2] = { (uint8_t)(battPct < 0 ? 255 : battPct), battFlags }; battChr->setValue(b, 2); if (connected) battChr->notify(); }
+    if (sdRec && battPct >= 0 && battPct <= 5 && !(battFlags & 2)) sdCmdStop = true;   // close the SD file cleanly before the battery dies
+  }
   if (now - lastStat >= 60000) {                // one line a minute for checking power behaviour
     lastStat = now;
-    Serial.printf("[pwr] up %lus screen-on %lus touchIrq %lu adv %d conn %d ble %d sd %d\n",
-                  (unsigned long)(now / 1000), (unsigned long)(screenOnMs / 1000), (unsigned long)touchIrq, advOn, connected, bleStream, sdRec);
+    Serial.printf("[pwr] up %lus screen-on %lus touchIrq %lu adv %d conn %d ble %d sd %d batt %d%% %dmV f%d\n",
+                  (unsigned long)(now / 1000), (unsigned long)(screenOnMs / 1000), (unsigned long)touchIrq, advOn, connected, bleStream, sdRec, (int)battPct, battMv, (int)battFlags);
   }
 
   if (screenOn) {

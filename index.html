@@ -93,6 +93,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
     <div><span>Rate</span><b id="sR">–</b></div>
     <div><span>Lost samples</span><b id="sL">0</b></div>
     <div><span>Device clock</span><b id="sC">–</b></div>
+    <div><span>Module battery</span><b id="sB">–</b></div>
   </section>
   <button id="bSleep" class="ghost" hidden>Put device to sleep (press BOOT to wake)</button>
   <details class="card" id="raw"><summary>Raw traces and log</summary>
@@ -133,6 +134,7 @@ function setState(){
   $('bPair').textContent=connected?'Disconnect':'Pair';
   $('bSleep').hidden=!connected; $('bSleep').disabled=recording;
 }
+const BATT='b3c10003-7a21-4e6f-9d3a-0b5c1e7a9f01';
 async function send(bytes){ if(ctrl) await ctrl.writeValue(new Uint8Array(bytes)); }
 async function sendUhid(){ if(!ctrl) return; const v=($('uhid').value||'').replace(/[^A-Za-z0-9-]/g,'').slice(0,20); try{ await send([5,...new TextEncoder().encode(v)]); }catch(e){} }
 $('uhid').addEventListener('change',sendUhid);
@@ -159,6 +161,10 @@ async function pair(){
     const d=await svc.getCharacteristic(DATA);
     d.addEventListener('characteristicvaluechanged',onData);
     await d.startNotifications();
+    try{ const bc=await svc.getCharacteristic(BATT);
+      const show=v=>{const p=v.getUint8(0),f=v.getUint8(1);$('sB').textContent=p===255?'not detected':p+'%'+(f&2?' (charging)':'')+(p<=15&&!(f&2)?' LOW':'')};
+      show(await bc.readValue()); bc.addEventListener('characteristicvaluechanged',e=>show(e.target.value)); await bc.startNotifications();
+    }catch(e){ $('sB').textContent='n/a'; }
     connected=true; setState();
     await syncTime();
     try{localStorage.setItem('bcmch-dev',dev.name)}catch(e){} msg('Paired with '+dev.name+'. Device clock set from this computer.');
