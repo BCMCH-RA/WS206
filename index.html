@@ -103,7 +103,12 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
     <div class="leg"><i style="background:var(--ax)"></i>X<i style="background:var(--ay)"></i>Y<i style="background:var(--az)"></i>Z</div>
     <h2 style="margin-top:12px">Latest samples</h2><div class="tw"><table id="tbl"></table></div>
   </details>
-  <section class="card"><label for="uhid">UHID (added to the CSV file name; letters, digits and - only)</label><input id="uhid" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px;font:inherit;margin-top:4px"><p style="margin:10px 0 0"><select id="wrist" style="padding:8px;font:inherit"><option value="">Wrist: not set</option><option value="L">Left wrist</option><option value="R">Right wrist</option></select></p><p style="margin:10px 0 0"><a id="rpt" href="report.html" target="_blank" rel="noopener">Open report page (medicines, PDF report)</a></p></section>
+  <section class="card"><label for="uhid">UHID (added to the CSV file name; letters, digits and - only)</label><input id="uhid" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px;font:inherit;margin-top:4px"><p style="margin:10px 0 0"><select id="wrist" style="padding:8px;font:inherit"><option value="">Wrist: not set</option><option value="L">Left wrist</option><option value="R">Right wrist</option></select> <select id="mode" style="padding:8px;font:inherit"><option value="0">Module mode: Clinic</option><option value="1">Module mode: Home</option></select></p><p style="margin:10px 0 0"><select id="vol" style="padding:8px;font:inherit"><option value="40">Volume: Low</option><option value="70">Volume: Medium</option><option value="100" selected>Volume: High</option></select> <button id="bTest" style="padding:8px 12px;font:inherit">Test sound</button></p><p style="margin:10px 0 0"><a id="rpt" href="report.html" target="_blank" rel="noopener">Open report page (medicines, PDF report)</a></p></section>
+  <section class="card"><label>Hand position (clinic mode): press while recording</label>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px">
+      <button class="tk" data-t="rest" style="padding:10px;font:inherit">Rest</button><button class="tk" data-t="posture" style="padding:10px;font:inherit">Outstretched</button>
+      <button class="tk" data-t="action" style="padding:10px;font:inherit">Action</button><button class="tk" data-t="" style="padding:10px;font:inherit">End task</button></div>
+    <div id="tkNow" class="note" style="margin-top:6px">Current: none</div></section>
   <div class="note" style="text-align:center">Dashboard v6 · battery build</div>
 </main>
 <dialog id="dlg"><p id="dq" style="margin:0;white-space:pre-line"></p><div class="dbtn"><button id="dN">Cancel</button><button id="dY">OK</button></div></dialog>
@@ -116,7 +121,7 @@ const SVC='b3c10000-7a21-4e6f-9d3a-0b5c1e7a9f01', DATA='b3c10001-7a21-4e6f-9d3a-
 const NOM=222, ACC=8192, GYR=64, RAWN=NOM*5, WIN=1200, HDR=8;
 const $=id=>document.getElementById(id);
 let dev=null, ctrl=null, connected=false, recording=false, wakeLock=null, asleep=false;
-let recs=[], total=0, lost=0, lastEnd=null, lastRaw=null, wrap=0, startWall=0, cFirst=0, tFirst=0;
+let marks=[]; let recs=[], total=0, lost=0, lastEnd=null, lastRaw=null, wrap=0, startWall=0, cFirst=0, tFirst=0;
 let N=0, mx=0, my=0, Cxx=0, Cxy=0;       // running regression of time (us) against sample index
 let live=[[],[],[],[],[],[]];            // rolling window of recent samples
 let sel='a', rawOpen=false, hist=[], avgP={a:null,g:null}, avgN=0, lastM=null;   // tremor metric state
@@ -138,13 +143,18 @@ const BATT='b3c10003-7a21-4e6f-9d3a-0b5c1e7a9f01';
 async function send(bytes){ if(ctrl) await ctrl.writeValue(new Uint8Array(bytes)); }
 async function sendUhid(){ if(!ctrl) return; const v=($('uhid').value||'').replace(/[^A-Za-z0-9-]/g,'').slice(0,20); try{ await send([5,...new TextEncoder().encode(v)]); }catch(e){} }
 $('uhid').addEventListener('change',sendUhid);
+async function sendMode(){ if(!ctrl) return; try{ await send([6,+$('mode').value]); }catch(e){} }
+$('mode').addEventListener('change',sendMode);
+async function sendVol(){ if(!ctrl) return; try{ await send([7,+$('vol').value]); }catch(e){} }
+$('vol').addEventListener('change',sendVol);
+$('bTest').onclick=async()=>{ if(!ctrl){ msg('Pair with the module first.'); return; } try{ await send([7,+$('vol').value]); await send([8]); }catch(e){} };
 $('uhid').addEventListener('input',()=>{const v=($('uhid').value||'').replace(/[^A-Za-z0-9-]/g,'');$('rpt').href='report.html'+(v?'#uhid='+v:'')});   // hash is never sent to the server
 async function syncTime(){
   const loc=Date.now()-new Date().getTimezoneOffset()*60000;       // local time as epoch
   const s=Math.floor(loc/1000), ms=loc%1000;
   await send([1,s&255,(s>>>8)&255,(s>>>16)&255,(s>>>24)&255,ms&255,(ms>>>8)&255]);
   $('sC').textContent=new Date().toLocaleTimeString();
-  await sendUhid();
+  await sendUhid(); await sendMode(); await sendVol();
 }
 
 async function pair(){
@@ -199,6 +209,7 @@ function ask(q,yes){
 async function startRec(){
   if(recs.length&&!saved&&!(await ask('The previous recording has not been downloaded.\nStart a new recording and discard it?','Discard and start'))) return;
   recs=[]; total=0; lost=0; lastEnd=null; lastRaw=null; wrap=0; N=0; mx=my=Cxx=Cxy=0;
+  marks=[]; $('tkNow').textContent='Current: none';
   live=[[],[],[],[],[],[]]; pend=[]; batchNo=0; saved=true; hist=[]; avgP={a:null,g:null}; avgN=0; lastM=null; renderMetric();
   await clearDb();
   recording=true; setState(); getLock();
@@ -283,7 +294,7 @@ async function manualRefresh(){            // "Refresh Data" = clear the screen 
   if(recs.length&&!saved&&!(await ask('This clears the screen and the recording, which has not been downloaded.\nClear it anyway?','Clear'))) return;
   const wasRec=recording;
   recording=false; releaseLock(); clearInterval(flushTimer);          // stop accepting data first
-  recs=[]; total=0; lost=0; lastEnd=null; lastRaw=null; wrap=0; N=0; mx=my=Cxx=Cxy=0; startWall=0; cFirst=0; tFirst=0;
+  recs=[]; total=0; lost=0; lastEnd=null; lastRaw=null; wrap=0; N=0; mx=my=Cxx=Cxy=0; startWall=0; cFirst=0; tFirst=0; marks=[];
   live=[[],[],[],[],[],[]]; pend=[]; batchNo=0; saved=true; hist=[]; avgP={a:null,g:null}; avgN=0; lastM=null;
   setState(); refresh(); msg('Cleared.');                            // counters reset immediately
   await clearDb();
@@ -299,17 +310,19 @@ function localIso(ms){
   return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+'T'+p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSeconds())+'.'+String(d.getMilliseconds()).padStart(3,'0')+(o>=0?'+':'-')+p2(Math.floor(a/60))+':'+p2(a%60);
 }
 const wr=()=>{const v=$('wrist').value;return v?'_'+v:''};
+document.querySelectorAll('.tk').forEach(b=>b.onclick=()=>{if(!recording){msg('Start recording first.');return}marks.push({ms:Date.now(),task:b.dataset.t});$('tkNow').textContent='Current: '+(b.dataset.t?b.textContent:'none')});
 const uh=()=>{const v=($('uhid').value||'').replace(/[^A-Za-z0-9-]/g,'');return v?v+'_':''};
 function download(){
   const b=period();                         // evenly spaced timestamps from the fitted sample period
-  const parts=['sample,time_s,datetime_local,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps\n'];
+  const parts=['sample,time_s,datetime_local,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps,task\n'];
+  let mi=-1;const tk=ms=>{while(mi+1<marks.length&&marks[mi+1].ms<=ms)mi++;return mi>=0?marks[mi].task:''};
   for(const R of recs){
     let s='';
     for(let i=0;i<R.n;i++){
       const idx=R.c+i, t=idx*b/1e6, k=i*6, v=R.v;
       s+=idx+','+t.toFixed(5)+','+localIso(startWall+t*1000)+','+
         (v[k]/ACC).toFixed(5)+','+(v[k+1]/ACC).toFixed(5)+','+(v[k+2]/ACC).toFixed(5)+','+
-        (v[k+3]/GYR).toFixed(4)+','+(v[k+4]/GYR).toFixed(4)+','+(v[k+5]/GYR).toFixed(4)+'\n';
+        (v[k+3]/GYR).toFixed(4)+','+(v[k+4]/GYR).toFixed(4)+','+(v[k+5]/GYR).toFixed(4)+','+tk(startWall+t*1000)+'\n';
     }
     parts.push(s);
   }
@@ -408,7 +421,7 @@ function drawSpec(m){
 }
 
 /* ---- Autosave to IndexedDB: survives a tab crash, reload or phone sleep ---- */
-const metaNow=()=>({startWall,cFirst,tFirst,lastEnd,N,mx,my,Cxx,Cxy,total,lost,saved});
+const metaNow=()=>({startWall,cFirst,tFirst,lastEnd,N,mx,my,Cxx,Cxy,total,lost,saved,marks});
 function dbOpen(){
   if(db) return Promise.resolve(db);
   return new Promise(res=>{
@@ -443,7 +456,7 @@ async function restore(){
   if(!m||!all||!all.length) return;
   all.sort((x,y)=>x.id-y.id); recs=[];
   for(const b of all) for(const it of b.items) recs.push(it);
-  ({startWall,cFirst,tFirst,lastEnd,N,mx,my,Cxx,Cxy,total,lost,saved}=m);
+  ({startWall,cFirst,tFirst,lastEnd,N,mx,my,Cxx,Cxy,total,lost,saved}=m); marks=m.marks||[];
   batchNo=all[all.length-1].id+1;
   setState(); refresh();
   msg(`Restored an earlier recording (${total.toLocaleString()} samples, ${saved?'already downloaded':'not yet downloaded'}). Download it, or start a new one.`);
