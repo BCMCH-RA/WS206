@@ -34,7 +34,7 @@ h2,.lbl{margin:0 0 6px;font-size:.78rem;font-weight:600;color:var(--mute);text-t
 .row3 span,.stats span{display:block;color:var(--mute);font-size:.72rem}
 .row3 b,.stats b{display:block;font-size:1.05rem;font-variant-numeric:tabular-nums}
 canvas{width:100%;display:block}
-#cH{height:64px}#cS{height:170px}#cA,#cG{height:150px}
+#cH{height:64px}#cS{height:170px}
 .note{color:var(--mute);font-size:.74rem;margin-top:6px}
 .leg{font-size:.75rem;color:var(--mute);margin-top:4px}
 .leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 10px}
@@ -73,7 +73,6 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 </header>
 <main>
   <section class="card" aria-label="Tremor power">
-    <div class="seg" role="group" aria-label="Signal"><button id="mA" aria-pressed="true">Accelerometer</button><button id="mG" aria-pressed="false">Gyroscope</button></div>
     <div class="lbl">Tremor power, 3–20 Hz</div>
     <div class="big"><span id="pw">–</span><span id="pu">mg²</span></div>
     <div class="row3">
@@ -96,19 +95,13 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
     <div><span>Module battery</span><b id="sB">–</b></div>
   </section>
   <button id="bSleep" class="ghost" hidden>Put device to sleep (press BOOT to wake)</button>
-  <details class="card" id="raw"><summary>Raw traces and log</summary>
-    <h2>Acceleration (g), last 5 s</h2><canvas id="cA"></canvas>
-    <div class="leg"><i style="background:var(--ax)"></i>X<i style="background:var(--ay)"></i>Y<i style="background:var(--az)"></i>Z</div>
-    <h2 style="margin-top:12px">Rotation (°/s), last 5 s</h2><canvas id="cG"></canvas>
-    <div class="leg"><i style="background:var(--ax)"></i>X<i style="background:var(--ay)"></i>Y<i style="background:var(--az)"></i>Z</div>
-    <h2 style="margin-top:12px">Latest samples</h2><div class="tw"><table id="tbl"></table></div>
-  </details>
-  <section class="card"><label for="uhid">UHID (added to the CSV file name; letters, digits and - only)</label><input id="uhid" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px;font:inherit;margin-top:4px"><p style="margin:10px 0 0"><select id="wrist" style="padding:8px;font:inherit"><option value="">Wrist: not set</option><option value="L">Left wrist</option><option value="R">Right wrist</option></select> <select id="mode" style="padding:8px;font:inherit"><option value="0">Module mode: Clinic</option><option value="1">Module mode: Home</option></select></p><p style="margin:10px 0 0"><select id="vol" style="padding:8px;font:inherit"><option value="40">Volume: Low</option><option value="70">Volume: Medium</option><option value="100" selected>Volume: High</option></select> <button id="bTest" style="padding:8px 12px;font:inherit">Test sound</button></p><p style="margin:10px 0 0"><a id="rpt" href="report.html" target="_blank" rel="noopener">Open report page (medicines, PDF report)</a></p></section>
+  <section class="card"><label for="uhid">UHID (added to the CSV file name; letters, digits and - only)</label><input id="uhid" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px;font:inherit;margin-top:4px"><p style="margin:10px 0 0"><select id="wrist" style="padding:8px;font:inherit"><option value="">Wrist: not set</option><option value="L">Left wrist</option><option value="R">Right wrist</option></select> <select id="mode" style="padding:8px;font:inherit"><option value="0">Module mode: Clinic</option><option value="1">Module mode: Home</option></select></p><p style="margin:10px 0 0"><select id="vol" style="padding:8px;font:inherit"><option value="20">Volume: Very low</option><option value="40">Volume: Low</option><option value="60" selected>Volume: Medium</option><option value="80">Volume: High</option><option value="100">Volume: Max</option></select> <button id="bTest" style="padding:8px 12px;font:inherit">Test sound</button></p><p style="margin:10px 0 0"><a id="rpt" href="report.html" target="_blank" rel="noopener">Open report page (medicines, PDF report)</a></p></section>
   <section class="card"><label>Hand position (clinic mode): press while recording</label>
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px">
       <button class="tk" data-t="rest" style="padding:10px;font:inherit">Rest</button><button class="tk" data-t="posture" style="padding:10px;font:inherit">Outstretched</button>
       <button class="tk" data-t="action" style="padding:10px;font:inherit">Action</button><button class="tk" data-t="" style="padding:10px;font:inherit">End task</button></div>
-    <div id="tkNow" class="note" style="margin-top:6px">Current: none</div></section>
+    <div id="tkNow" class="note" style="margin-top:6px">Current: none</div>
+    <label style="display:block;margin-top:6px"><input type="checkbox" id="spk" checked> Speak the instruction to the patient (module voice)</label></section>
   <div class="note" style="text-align:center">Dashboard v6 · battery build</div>
 </main>
 <dialog id="dlg"><p id="dq" style="margin:0;white-space:pre-line"></p><div class="dbtn"><button id="dN">Cancel</button><button id="dY">OK</button></div></dialog>
@@ -287,7 +280,7 @@ function stats(){
 }
 function refresh(){
   stats(); renderMetric();
-  if(rawOpen){ table(); plot($('cA'),live.slice(0,3)); plot($('cG'),live.slice(3)); }
+  
   $('sC').textContent=new Date().toLocaleTimeString();
 }
 async function manualRefresh(){            // "Refresh Data" = clear the screen and start fresh
@@ -310,7 +303,7 @@ function localIso(ms){
   return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+'T'+p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSeconds())+'.'+String(d.getMilliseconds()).padStart(3,'0')+(o>=0?'+':'-')+p2(Math.floor(a/60))+':'+p2(a%60);
 }
 const wr=()=>{const v=$('wrist').value;return v?'_'+v:''};
-document.querySelectorAll('.tk').forEach(b=>b.onclick=()=>{if(!recording){msg('Start recording first.');return}marks.push({ms:Date.now(),task:b.dataset.t});$('tkNow').textContent='Current: '+(b.dataset.t?b.textContent:'none')});
+document.querySelectorAll('.tk').forEach(b=>b.onclick=()=>{if(!recording){msg('Start recording first.');return}marks.push({ms:Date.now(),task:b.dataset.t});if($('spk').checked)send([9,{rest:1,posture:2,action:3}[b.dataset.t]||0]).catch(()=>{});$('tkNow').textContent='Current: '+(b.dataset.t?b.textContent:'none')});
 const uh=()=>{const v=($('uhid').value||'').replace(/[^A-Za-z0-9-]/g,'');return v?v+'_':''};
 function download(){
   const b=period();                         // evenly spaced timestamps from the fitted sample period
@@ -383,7 +376,7 @@ function tick1s(){
 }
 const fmtP=v=>v>=100?v.toFixed(0):v>=10?v.toFixed(1):v>=1?v.toFixed(2):v.toFixed(3);
 function pick(k){
-  sel=k; $('mA').setAttribute('aria-pressed',k==='a'); $('mG').setAttribute('aria-pressed',k==='g');
+  sel=k;
   $('nb').textContent='Sum of x, y, z over a rolling 5 s window, updated every second. Still-sensor noise floor: '+BASE[k]+' '+UNIT[k]+'.';
   renderMetric();
 }
@@ -466,10 +459,8 @@ document.addEventListener('visibilitychange',()=>{ if(document.hidden) flushDb()
 
 $('bSleep').onclick=sleepDev; $('bPair').onclick=pair; $('bRec').onclick=startRec; $('bStop').onclick=stopRec;
 $('bRef').onclick=manualRefresh; $('bDl').onclick=download;
-setInterval(()=>{ if(recording){ stats(); if(rawOpen){ plot($('cA'),live.slice(0,3)); plot($('cG'),live.slice(3)); } } },200);
+setInterval(()=>{ if(recording){ stats(); } },200);
 setInterval(()=>{ if(recording){ tick1s(); if(rawOpen) table(); } },1000);
-$('raw').addEventListener('toggle',()=>{ rawOpen=$('raw').open; refresh(); });
-$('mA').onclick=()=>pick('a'); $('mG').onclick=()=>pick('g');
 addEventListener('resize',refresh);
 setState(); refresh(); restore();
 </script>

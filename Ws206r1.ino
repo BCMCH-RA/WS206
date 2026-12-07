@@ -60,7 +60,7 @@ RTC_DATA_ATTR time_t uhidSet = 0;   // when the UHID was set; it is cleared afte
 volatile int battPct = -1; volatile uint8_t battFlags = 0; int battMv = 0;   // flags: 1 battery present, 2 charging, 4 USB power
 NimBLECharacteristic *battChr = nullptr;
 #define BATT_UUID "b3c10003-7a21-4e6f-9d3a-0b5c1e7a9f01"   // BLE: [percent (255 = none), flags]
-volatile uint8_t audioVol = 85;               // speaker volume 0-100 (set from the dashboard, kept in flash)
+volatile uint8_t audioVol = 60;               // speaker volume 0-100 (set from the dashboard, kept in flash)
 struct Tone { int16_t hz, ms; int8_t clip; };  // sound request: a beep (hz, ms) or a voice clip (clip >= 0)
 QueueHandle_t toneQ = nullptr;
 // ---- Home / Clinic mode (Home = patient-guided test with the BOOT button) ----
@@ -71,6 +71,11 @@ volatile bool modeSave = false;
 RTC_DATA_ATTR uint8_t homeStage = 0;          // 0 = baseline test not done, 1 = waiting for the medicine, 2 = after the dose
 RTC_DATA_ATTR time_t doseQ[4]; RTC_DATA_ATTR uint8_t doseN = 0;   // dose times waiting to be written into the next CSV
 bool hActive = false; uint8_t hTask = 0, hPhase = 0; uint32_t hUntil = 0, hStart = 0;   // test in progress (phase 0 = get ready, 1 = hold)
+#define HOME_INTERVAL_S 900                   // Home mode: a guided test every 15 minutes after the dose ...
+#define HOME_SLOTS 24                         // ... for 6 hours
+RTC_DATA_ATTR time_t doseAt = 0, nextDue = 0; RTC_DATA_ATTR uint8_t slotN = 0;   // slotN = number of the next scheduled test (0 = no schedule)
+RTC_DATA_ATTR time_t skipQ[8]; RTC_DATA_ATTR uint8_t skipN = 0;                  // scheduled tests the patient did not answer
+uint8_t alertState = 0; uint32_t alertAt = 0; bool timerWake = false;            // alertState: 0 none, 1 first beep sounded, 2 reminder sounded
 char devName[16] = "BCMCH-Tremor";   // becomes BCMCH-XXXXXX (last 3 bytes of the chip MAC) so each module is unique
 
 // ---------- Pins (Waveshare ESP32-S3-Touch-AMOLED-2.06) ----------
@@ -349,6 +354,8 @@ bool sdOpen() {
     if (sdFile) {
       for (uint8_t i = 0; i < doseN; i++) { struct tm ti; gmtime_r(&doseQ[i], &ti); char b[32]; strftime(b, sizeof b, "%Y-%m-%dT%H:%M:%S", &ti); sdFile.printf("# dose,%s\n", b); }
       doseN = 0;                                   // dose times pressed on the module are stored in the next file
+      for (uint8_t i = 0; i < skipN; i++) { struct tm ti; gmtime_r(&skipQ[i], &ti); char b[32]; strftime(b, sizeof b, "%Y-%m-%dT%H:%M:%S", &ti); sdFile.printf("# skipped,%s\n", b); }
+      skipN = 0;                                   // scheduled tests that were not answered are listed in the next file
       sdFile.print("sample,time_s,datetime_local,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps,task\n");
       Serial.printf("SD file %s\n", name);
       return true;
@@ -470,9 +477,13 @@ class CtrlCB : public NimBLECharacteristicCallbacks {
       for (size_t i = 1; i < v.length() && n < 20; i++) if (isalnum(d[i]) || d[i] == '-') b[n++] = (char)d[i];
       b[n] = 0; memcpy(uhid, b, n + 1); uhidSet = time(nullptr);
     }
-    else if (d[0] == 0x06 && v.length() > 1) { homeMode = d[1] ? 1 : 0; modeSave = true; }   // 0 = Clinic, 1 = Home
+    else if (d[0] == 0x06 && v.length() > 1) { homeMode = d[1] ? 1 : 0; homeReset(); modeSave = true; }   // pairing starts a fresh Home session   // 0 = Clinic, 1 = Home
     else if (d[0] == 0x07 && v.length() > 1) { audioVol = d[1] > 100 ? 100 : d[1]; modeSave = true; }   // volume
     else if (d[0] == 0x08) playTone(880, 300);                                                          // test sound
+    else if (d[0] == 0x09 && v.length() > 1) {                     // clinic mode: the dashboard task button was pressed
+      if (d[1] >= 1 && d[1] <= 3) { playTone(880, 300); playPrompt(1 + d[1]); }   // rest / outstretched / action
+      else { playTone(660, 400); playPrompt(5); }                  // end task
+    }
     else if (d[0] == 0x04) sleepReq = true;
   }
 };
@@ -521,7 +532,7 @@ static void codecInit() {                       // playback only: 16 kHz, 16-bit
   esW(0x09, 0x0C); esW(0x0A, 0x0C);             // I2S, 16-bit in and out
   esW(0x0D, 0x01); esW(0x0E, 0x02); esW(0x12, 0x00); esW(0x13, 0x10); esW(0x1C, 0x6A); esW(0x37, 0x08);
   esW(0x17, 0xC8); esW(0x14, 0x1A);             // microphone path idle
-  esW(0x32, 90 * 256 / 100 - 1); esM(0x31, 0x60, 0x00);          // codec volume fixed, unmuted (loudness is set in software)
+  esW(0x32, 85 * 256 / 100 - 1); esM(0x31, 0x60, 0x00);          // codec volume fixed, unmuted (loudness is set in software)
 }
 static void sineOut(int hz, int ms) {
   const int SR = 16000, N = SR / 1000 * ms, F = SR / 100;       // 10 ms fades avoid clicks
@@ -569,16 +580,47 @@ void audioInit() {}
 void playTone(int hz, int ms) { Serial.printf("[tone] %d Hz %d ms (audio disabled)\n", hz, ms); }
 void playPrompt(int id) {}
 #endif
+void homeReset() { homeStage = 0; slotN = 0; alertState = 0; doseN = 0; skipN = 0; curTask = 0; }
+void slotAdvance() {                            // move to the next scheduled test (after one was done or skipped)
+  alertState = 0;
+  if (++slotN > HOME_SLOTS) { slotN = 0; homeStage = 3; return; }
+  nextDue = doseAt + (time_t)slotN * HOME_INTERVAL_S;
+}
+void slotSkipped() {
+  if (skipN < 8) skipQ[skipN++] = nextDue; else { memmove(skipQ, skipQ + 1, 7 * sizeof(time_t)); skipQ[7] = nextDue; }
+  slotAdvance(); setMsg("Test skipped");
+}
+void homeSchedule(uint32_t now) {               // 2 s beep when a test is due, reminder 1 min later, skipped after 2 min
+  if (!homeMode || !slotN || hActive || !timeSynced) return;
+  if (alertState == 0) {
+    if (time(nullptr) >= nextDue) {
+      alertState = 1; alertAt = now; wake(); offAt = now + SCREEN_ON_MS;
+      playTone(880, 2000); playPrompt(0);
+    }
+    return;
+  }
+  offAt = now + SCREEN_ON_MS;                   // keep the screen on while waiting for the patient
+  if (alertState == 1 && now - alertAt >= 60000) { alertState = 2; playTone(1000, 400); playTone(0, 150); playTone(1000, 400); playPrompt(0); }
+  else if (alertState == 2 && now - alertAt >= 120000) slotSkipped();
+}
 void homeStop(bool finished) {
   hActive = false; curTask = 0; if (sdRec) sdCmdStop = true;
-  if (finished) { playTone(660, 600); playPrompt(5); if (homeStage == 0) { homeStage = 1; playPrompt(1); } }
+  if (finished) { playTone(660, 600); playPrompt(5); if (homeStage == 0) { homeStage = 1; playPrompt(1); } if (slotN && time(nullptr) >= nextDue - 300) slotAdvance(); }
 }
 void homeStart() { hActive = true; hTask = 1; hPhase = 0; curTask = 1; hStart = millis(); hUntil = hStart + 5000; sdCmdStart = true; playTone(880, 300); playPrompt(2); }
 void homeDose() {
+  if (!timeSynced) { setMsg("Clock not set: pair first"); playTone(300, 500); return; }
   if (doseN >= 4) { memmove(doseQ, doseQ + 1, 3 * sizeof(time_t)); doseN = 3; }
-  doseQ[doseN++] = time(nullptr); homeStage = 2; playTone(880, 200); setMsg("Dose time saved");
+  doseAt = time(nullptr); doseQ[doseN++] = doseAt; homeStage = 2; alertState = 0;
+  slotN = 1; nextDue = doseAt + HOME_INTERVAL_S;                 // schedule the first test 15 minutes after the dose
+  playTone(880, 200); setMsg("Dose time saved");
 }
-void homePress() { if (hActive) return; if (homeStage == 1) homeDose(); else homeStart(); }
+void homePress() {
+  if (hActive) return;
+  if (homeStage == 1) { homeDose(); return; }
+  if (alertState) slotAdvance();                                  // answered a reminder: this test counts for that slot
+  homeStart();
+}
 void homeTick(uint32_t now) {
   if (!hActive) return;
   offAt = now + SCREEN_ON_MS;                                   // keep the screen on during a test
@@ -637,7 +679,8 @@ void updateDisplay() {
     int rem = (int)((int32_t)(advUntil - millis()) / 1000); if (rem < 0) rem = 0;
     char b[24]; snprintf(b, sizeof b, "PAIRING %d:%02d", rem / 60, rem % 60); status = b; bg = 0x1B39;
   } else status = "PAIRING OFF";   // (a BOOT press while the screen is on starts SD recording, so do not say "press BOOT")
-  if (homeMode && hActive && hPhase == 0) { status = "GET READY"; bg = 0x1B39; fg = WHITE; }
+  if (homeMode && alertState && !hActive) { status = "TEST DUE"; bg = 0xFD20; fg = BLACK; }
+  else if (homeMode && hActive && hPhase == 0) { status = "GET READY"; bg = 0x1B39; fg = WHITE; }
   else if (homeMode && !connected && !hActive && !sdRec && !advOn) status = "HOME MODE";
   if (status != lastStatus) {
     gfx->fillRect(0, 340, LCD_W, 68, BLACK);
@@ -655,7 +698,10 @@ void updateDisplay() {
     if (hActive) {
       static const char *A[3] = { "REST YOUR HAND", "STRETCH YOUR ARM", "ACT OUT LIFTING" }, *B[3] = { "ON YOUR THIGH", "OUT IN FRONT", "A CUP TO YOUR MOUTH" };
       l1 = A[hTask - 1]; l2 = B[hTask - 1]; num = (int)(((int32_t)(hUntil - millis()) + 999) / 1000); if (num < 0) num = 0;
-    } else if (homeStage == 1) { l1 = "TAKE YOUR MEDICINE"; l2 = "THEN PRESS THE BUTTON"; }
+    } else if (alertState) { l1 = "TIME FOR YOUR TEST"; l2 = "PRESS THE BUTTON"; }
+    else if (homeStage == 3) { l1 = "ALL TESTS DONE"; l2 = "THANK YOU"; }
+    else if (slotN) { char b[8]; struct tm ti; time_t nd = nextDue; gmtime_r(&nd, &ti); strftime(b, sizeof b, "%H:%M", &ti); l1 = "NEXT TEST AT"; l2 = b; }
+    else if (homeStage == 1) { l1 = "TAKE YOUR MEDICINE"; l2 = "THEN PRESS THE BUTTON"; }
     else { l1 = "PRESS THE BUTTON"; l2 = homeStage == 0 ? "TO START THE TEST" : "TO START A TEST"; }
     String key = l1 + "|" + l2 + "|" + String(num);
     if (key != lastHome) {
@@ -704,6 +750,10 @@ void goToSleep() {
   while (!digitalRead(BTN_BOOT)) delay(10);     // a held button would wake us immediately
   delay(50);
   rtc_gpio_pullup_en(GPIO_NUM_0); rtc_gpio_pulldown_dis(GPIO_NUM_0);
+  if (homeMode && slotN && timeSynced) {        // Home mode: wake by itself when the next test is due
+    int64_t sec = (int64_t)nextDue - (int64_t)time(nullptr) - 2; if (sec < 1) sec = 1;
+    esp_sleep_enable_timer_wakeup((uint64_t)sec * 1000000ULL); Serial.printf("Timer wake in %lld s\n", (long long)sec);
+  }
   esp_sleep_enable_ext0_wakeup(GPIO_NUM_0, 0);  // BOOT button, active low
   esp_deep_sleep_start();
 }
@@ -711,6 +761,7 @@ void goToSleep() {
 // ---------- Setup / loop ----------
 void setup() {
   Serial.begin(115200);
+  timerWake = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER;   // scheduled Home test: do not open pairing
   setCpuFrequencyMhz(80);                       // plenty for this job, saves power
   i2cMtx = xSemaphoreCreateMutex();
   Wire.setBufferSize(1024);                     // IMU FIFO burst reads
@@ -727,7 +778,7 @@ void setup() {
   drawStatic();
   offAt = millis() + SCREEN_ON_MS;
 
-  Preferences prefs; prefs.begin("tremor", false); homeMode = prefs.getUChar("mode", 0); audioVol = prefs.getUChar("vol", 85);               // IMU self-test result is cached in flash
+  Preferences prefs; prefs.begin("tremor", false); homeMode = prefs.getUChar("mode", 0); audioVol = prefs.getUChar("vol", 60);               // IMU self-test result is cached in flash
   if (prefs.getUChar("tid", 0) == IMU_TEST_ID) cachedMode = prefs.getChar("fifo", -1);
   imuOk = imuInit();
   if (!imuOk) { setMsg("IMU not found"); Serial.println("QMI8658 not found"); }
@@ -764,7 +815,8 @@ void setup() {
   adv->setAdvertisementData(advData); adv->setScanResponseData(scanData);
   adv->enableScanResponse(true);
   adv->setMinInterval(160); adv->setMaxInterval(240);           // 100-150 ms, only during the 60 s pairing window
-  adv->start(); advOn = true; advUntil = millis() + PAIR_WINDOW_MS; lastActive = millis();
+  if (!timerWake) { adv->start(); advOn = true; advUntil = millis() + PAIR_WINDOW_MS; }
+  lastActive = millis();
 
   xTaskCreatePinnedToCore(imuTask, "imu", 4096, nullptr, 5, nullptr, 1);
   xTaskCreatePinnedToCore(sendTask, "tx", 4096, nullptr, 3, nullptr, 0);
@@ -777,7 +829,7 @@ void loop() {
   static uint32_t pressT = 0, lastBtn = 0, lastTouch = 0, lastDraw = 0, lastStat = 0, lastLoop = millis();
   if (screenOn) screenOnMs += now - lastLoop;
   lastLoop = now;
-  homeTick(now);
+  homeTick(now); homeSchedule(now);
   if (modeSave) { modeSave = false; Preferences p; p.begin("tremor", false); p.putUChar("mode", homeMode); p.putUChar("vol", audioVol); p.end(); }
 
   if (now - lastBtn >= 20) {                    // BOOT button, 20 ms debounce
