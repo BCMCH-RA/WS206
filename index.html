@@ -34,7 +34,7 @@ h2,.lbl{margin:0 0 6px;font-size:.78rem;font-weight:600;color:var(--mute);text-t
 .row3 span,.stats span{display:block;color:var(--mute);font-size:.72rem}
 .row3 b,.stats b{display:block;font-size:1.05rem;font-variant-numeric:tabular-nums}
 canvas{width:100%;display:block}
-#cH{height:64px}#cS{height:170px}
+#cS{height:170px}
 .note{color:var(--mute);font-size:.74rem;margin-top:6px}
 .leg{font-size:.75rem;color:var(--mute);margin-top:4px}
 .leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 10px}
@@ -63,6 +63,24 @@ dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);co
 dialog::backdrop{background:rgba(0,0,0,.5)}
 .dbtn{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
 #dY{background:var(--red);color:#fff;border-color:var(--red)}
+/* setup + task panels */
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.f{display:grid;gap:4px;align-content:start;font-size:.78rem;font-weight:600;color:var(--mute)}
+.f.full{grid-column:1/-1}
+.f input,.f select{font:inherit;font-size:1rem;font-weight:400;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:46px;width:100%}
+.f input:focus-visible,.f select:focus-visible{outline:3px solid var(--red);outline-offset:1px}
+.f button{min-height:46px;width:100%;font-size:.95rem}
+.tkhead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.tkhead h2{margin:0}
+#tkNow{font-weight:700;font-size:.95rem;padding:5px 14px;border-radius:99px;border:1px solid var(--line);color:var(--grey);white-space:nowrap}
+#tkNow[data-t=rest]{color:#fff;background:var(--ay);border-color:var(--ay)}
+#tkNow[data-t=posture]{color:#fff;background:var(--az);border-color:var(--az)}
+#tkNow[data-t=action]{color:#fff;background:var(--red);border-color:var(--red)}
+.tkgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tkgrid button{min-height:52px}
+.tk[aria-pressed=true]{background:var(--ink);color:var(--card);border-color:var(--ink)}
+.chk{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:.9rem}
+.chk input{width:20px;height:20px;flex:none}
 </style>
 </head>
 <body>
@@ -72,6 +90,26 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
   <div id="state">Not connected</div>
 </header>
 <main>
+  <div id="msg" role="status">Press BOOT on the device if its screen is off (opens pairing for 60 s), then tap Pair. Use Chrome on Android, or Chrome/Edge on a PC.</div>
+  <section class="card" aria-label="Recording setup">
+    <h2>Recording setup</h2>
+    <div class="fgrid">
+      <label class="f full">Patient UHID (added to the CSV file name; letters, digits and - only)<input id="uhid" autocomplete="off"></label>
+      <label class="f">Limb<select id="wrist"><option value="">Not set</option><option value="L">Left wrist</option><option value="R">Right wrist</option></select></label>
+      <label class="f">Module mode<select id="mode"><option value="0">Clinic</option><option value="1">Home</option></select></label>
+      <label class="f">Volume<select id="vol"><option value="20">Very low</option><option value="40">Low</option><option value="60" selected>Medium</option><option value="80">High</option><option value="100">Max</option></select></label>
+      <div class="f">Speaker<button id="bTest">Test sound</button></div>
+    </div>
+  </section>
+  <section class="card" aria-label="Task">
+    <div class="tkhead"><h2>Task</h2><div id="tkNow" data-t="" role="status">None</div></div>
+    <div class="tkgrid">
+      <button class="tk" data-t="rest" aria-pressed="false" disabled>Rest</button><button class="tk" data-t="posture" aria-pressed="false" disabled>Outstretched</button>
+      <button class="tk" data-t="action" aria-pressed="false" disabled>Action</button><button class="tk" data-t="" aria-pressed="false" disabled>End task</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="spk" checked> Speak the instruction to the patient (module voice)</label>
+    <div class="note" id="tkNote"></div>
+  </section>
   <section class="card" aria-label="Tremor power">
     <div class="lbl">Tremor power, 3–20 Hz</div>
     <div class="big"><span id="pw">–</span><span id="pu">mg²</span></div>
@@ -80,12 +118,10 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
       <div><span>vs still noise</span><b id="pr">–</b></div>
       <div><span>Mean / max</span><b id="pm">–</b></div>
     </div>
-    <canvas id="cH" aria-label="Tremor power over the last two minutes"></canvas>
     <div class="note" id="nb">Sum of x, y, z over a rolling 5 s window, updated every second. Still-sensor noise floor: 0.49 mg².</div>
   </section>
   <section class="card"><h2>Spectrum, last 5 s</h2><canvas id="cS" aria-label="Power spectrum 0 to 30 hertz"></canvas>
     <div class="leg"><i style="background:var(--ax)"></i>Now<i style="background:var(--mute)"></i>Recording average<i style="background:var(--band);border:1px solid var(--line)"></i>3–20 Hz band</div></section>
-  <div id="msg" role="status">Press BOOT on the device if its screen is off (opens pairing for 60 s), then tap Pair. Use Chrome on Android, or Chrome/Edge on a PC.</div>
   <section class="card stats">
     <div><span>Samples</span><b id="sN">0</b></div>
     <div><span>Duration</span><b id="sT">0.0 s</b></div>
@@ -95,14 +131,8 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
     <div><span>Module battery</span><b id="sB">–</b></div>
   </section>
   <button id="bSleep" class="ghost" hidden>Put device to sleep (press BOOT to wake)</button>
-  <section class="card"><label for="uhid">UHID (added to the CSV file name; letters, digits and - only)</label><input id="uhid" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px;font:inherit;margin-top:4px"><p style="margin:10px 0 0"><select id="wrist" style="padding:8px;font:inherit"><option value="">Wrist: not set</option><option value="L">Left wrist</option><option value="R">Right wrist</option></select> <select id="mode" style="padding:8px;font:inherit"><option value="0">Module mode: Clinic</option><option value="1">Module mode: Home</option></select></p><p style="margin:10px 0 0"><select id="vol" style="padding:8px;font:inherit"><option value="20">Volume: Very low</option><option value="40">Volume: Low</option><option value="60" selected>Volume: Medium</option><option value="80">Volume: High</option><option value="100">Volume: Max</option></select> <button id="bTest" style="padding:8px 12px;font:inherit">Test sound</button></p><p style="margin:10px 0 0"><a id="rpt" href="report.html" target="_blank" rel="noopener">Open report page (medicines, PDF report)</a></p></section>
-  <section class="card"><label>Hand position (clinic mode): press while recording</label>
-    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px">
-      <button class="tk" data-t="rest" style="padding:10px;font:inherit">Rest</button><button class="tk" data-t="posture" style="padding:10px;font:inherit">Outstretched</button>
-      <button class="tk" data-t="action" style="padding:10px;font:inherit">Action</button><button class="tk" data-t="" style="padding:10px;font:inherit">End task</button></div>
-    <div id="tkNow" class="note" style="margin-top:6px">Current: none</div>
-    <label style="display:block;margin-top:6px"><input type="checkbox" id="spk" checked> Speak the instruction to the patient (module voice)</label></section>
-  <div class="note" style="text-align:center">Dashboard v6 · battery build</div>
+  <section class="card"><a id="rpt" href="report.html" target="_blank" rel="noopener">Open report page (medicines, PDF report)</a></section>
+  <div class="note" style="text-align:center">Dashboard v7 · battery build</div>
 </main>
 <dialog id="dlg"><p id="dq" style="margin:0;white-space:pre-line"></p><div class="dbtn"><button id="dN">Cancel</button><button id="dY">OK</button></div></dialog>
 <nav class="bar" aria-label="Controls">
@@ -111,7 +141,8 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 </nav>
 <script>
 const SVC='b3c10000-7a21-4e6f-9d3a-0b5c1e7a9f01', DATA='b3c10001-7a21-4e6f-9d3a-0b5c1e7a9f01', CTRL='b3c10002-7a21-4e6f-9d3a-0b5c1e7a9f01';
-const NOM=222, ACC=8192, GYR=64, RAWN=NOM*5, WIN=1200, HDR=8;
+const NOM=203, ACC=8192, RAWN=NOM*5, WIN=1200, HDR=8;   // NOM = nominal rate measured on the module
+let GYR=64;                              // gyro LSB per deg/s: read from the module at pairing (64 = old +/-512 dps firmware, 16 = +/-2048 dps)
 const $=id=>document.getElementById(id);
 let dev=null, ctrl=null, connected=false, recording=false, wakeLock=null, asleep=false;
 let marks=[]; let recs=[], total=0, lost=0, lastEnd=null, lastRaw=null, wrap=0, startWall=0, cFirst=0, tFirst=0;
@@ -128,16 +159,36 @@ function setState(){
   s.className=!connected?'':recording?'rec':'on';
   $('bRec').disabled=!connected||recording;
   $('bStop').disabled=!recording;
+  document.querySelectorAll('.tk').forEach(b=>b.disabled=!recording);
   $('bDl').disabled=recs.length===0;
   $('bPair').textContent=connected?'Disconnect':'Pair';
   $('bSleep').hidden=!connected; $('bSleep').disabled=recording;
 }
-const BATT='b3c10003-7a21-4e6f-9d3a-0b5c1e7a9f01';
+const BATT='b3c10003-7a21-4e6f-9d3a-0b5c1e7a9f01', TASKC='b3c10004-7a21-4e6f-9d3a-0b5c1e7a9f01', INFOC='b3c10005-7a21-4e6f-9d3a-0b5c1e7a9f01';
+let devTask=false;                       // true when the module reports the running task itself (new software)
+const TCODE=['','rest','posture','action'], TNUM={rest:1,posture:2,action:3}, TLAB={'':'None',rest:'Rest',posture:'Outstretched',action:'Action'};
+function showTask(t){
+  const el=$('tkNow'); el.textContent=TLAB[t]||'None'; el.dataset.t=t||'';
+  document.querySelectorAll('.tk').forEach(b=>b.setAttribute('aria-pressed',String(t!==''&&b.dataset.t===t)));
+}
+function taskNote(){
+  $('tkNote').textContent=$('mode').value==='1'
+    ? 'Home mode: the module guides the patient and records Rest, Outstretched and Action by itself; the indicator above shows what it is recording. Use the buttons only between guided tests. Buttons unlock when recording starts.'
+    : 'Clinic mode: press a task while recording. It is saved in the task column of the CSV and shown on the module. Press End task when finished. Buttons unlock when recording starts.';
+}
+function onTask(ev){                     // task change reported by the module (clinic button or Home guided test)
+  if(!recording) return;
+  const dv=ev.target.value; if(dv.byteLength<6) return;
+  const t=TCODE[dv.getUint8(0)]; if(t===undefined) return;
+  const idx=dv.getUint32(1,true), kind=dv.getUint8(5);
+  marks.push({d:kind===1?-1e12:idx,task:t});   // d = device sample index; kind 1 = task already running when streaming began
+  showTask(t);
+}
 async function send(bytes){ if(ctrl) await ctrl.writeValue(new Uint8Array(bytes)); }
 async function sendUhid(){ if(!ctrl) return; const v=($('uhid').value||'').replace(/[^A-Za-z0-9-]/g,'').slice(0,20); try{ await send([5,...new TextEncoder().encode(v)]); }catch(e){} }
 $('uhid').addEventListener('change',sendUhid);
 async function sendMode(){ if(!ctrl) return; try{ await send([6,+$('mode').value]); }catch(e){} }
-$('mode').addEventListener('change',sendMode);
+$('mode').addEventListener('change',sendMode); $('mode').addEventListener('change',taskNote);
 async function sendVol(){ if(!ctrl) return; try{ await send([7,+$('vol').value]); }catch(e){} }
 $('vol').addEventListener('change',sendVol);
 $('bTest').onclick=async()=>{ if(!ctrl){ msg('Pair with the module first.'); return; } try{ await send([7,+$('vol').value]); await send([8]); }catch(e){} };
@@ -168,13 +219,16 @@ async function pair(){
       const show=v=>{const p=v.getUint8(0),f=v.getUint8(1);$('sB').textContent=p===255?'not detected':p+'%'+(f&2?' (charging)':'')+(p<=15&&!(f&2)?' LOW':'')};
       show(await bc.readValue()); bc.addEventListener('characteristicvaluechanged',e=>show(e.target.value)); await bc.startNotifications();
     }catch(e){ $('sB').textContent='n/a'; }
+    GYR=64; devTask=false;
+    try{ const ic=await svc.getCharacteristic(INFOC); const iv=await ic.readValue(); if(iv.byteLength>=2&&iv.getUint8(1)>0) GYR=iv.getUint8(1); }catch(e){}
+    try{ const tc=await svc.getCharacteristic(TASKC); tc.addEventListener('characteristicvaluechanged',onTask); await tc.startNotifications(); devTask=true; }catch(e){}
     connected=true; setState();
     await syncTime();
-    try{localStorage.setItem('bcmch-dev',dev.name)}catch(e){} msg('Paired with '+dev.name+'. Device clock set from this computer.');
+    try{localStorage.setItem('bcmch-dev',dev.name)}catch(e){} msg('Paired with '+dev.name+'. Device clock set from this computer.'+(devTask?'':' Older module software: tasks are timed by this page.'));
   }catch(err){ msg(err.name==='NotFoundError'?'No device chosen. Press BOOT on the device to open pairing for 60 s, then tap Pair again.':'Pairing failed: '+err.message); connected=false; setState(); }
 }
 function onDisc(){
-  connected=false; releaseLock(); clearInterval(flushTimer); flushDb();
+  connected=false; releaseLock(); clearInterval(flushTimer); flushDb(); showTask('');
   if(recording){ recording=false; msg('Connection lost. Recorded data is kept; you can download it.'); }
   else msg(asleep?'Device asleep. Press BOOT on it to wake, then tap Pair.':'Disconnected.');
   setState();
@@ -202,7 +256,7 @@ function ask(q,yes){
 async function startRec(){
   if(recs.length&&!saved&&!(await ask('The previous recording has not been downloaded.\nStart a new recording and discard it?','Discard and start'))) return;
   recs=[]; total=0; lost=0; lastEnd=null; lastRaw=null; wrap=0; N=0; mx=my=Cxx=Cxy=0;
-  marks=[]; $('tkNow').textContent='Current: none';
+  marks=[]; showTask('');
   live=[[],[],[],[],[],[]]; pend=[]; batchNo=0; saved=true; hist=[]; avgP={a:null,g:null}; avgN=0; lastM=null; renderMetric();
   await clearDb();
   recording=true; setState(); getLock();
@@ -212,7 +266,7 @@ async function startRec(){
 }
 async function stopRec(){
   try{ await send([3]); }catch(e){}
-  recording=false; releaseLock(); clearInterval(flushTimer); flushDb(); setState(); refresh();
+  recording=false; releaseLock(); clearInterval(flushTimer); flushDb(); showTask(''); setState(); refresh();
   msg(`Stopped. ${total.toLocaleString()} samples, ${lost} lost.${total&&lost/total>.02?' Warning: more than 2% of samples were lost, so this recording may be unreliable.':''}`);
 }
 
@@ -273,7 +327,7 @@ function stats(){
   $('sT').textContent=(span*b/1e6).toFixed(1)+' s';
   $('sR').textContent=N>1?(1e6/b).toFixed(1)+' Hz':'–';
   $('sL').textContent=lost;
-  const r=N>1?1e6/b:NOM;                    // a rate far from about 222 Hz means repeated or missing samples
+  const r=N>1?1e6/b:NOM;                    // a rate far from about 203 Hz means repeated or missing samples
   $('sR').style.color=(N>20&&(r>260||r<180))?'var(--red)':'';
   $('sR').title=$('sR').style.color?'Unexpected sample rate: check the device Serial Monitor':'';
   $('bDl').disabled=recs.length===0;
@@ -287,7 +341,7 @@ async function manualRefresh(){            // "Refresh Data" = clear the screen 
   if(recs.length&&!saved&&!(await ask('This clears the screen and the recording, which has not been downloaded.\nClear it anyway?','Clear'))) return;
   const wasRec=recording;
   recording=false; releaseLock(); clearInterval(flushTimer);          // stop accepting data first
-  recs=[]; total=0; lost=0; lastEnd=null; lastRaw=null; wrap=0; N=0; mx=my=Cxx=Cxy=0; startWall=0; cFirst=0; tFirst=0; marks=[];
+  recs=[]; total=0; lost=0; lastEnd=null; lastRaw=null; wrap=0; N=0; mx=my=Cxx=Cxy=0; startWall=0; cFirst=0; tFirst=0; marks=[]; showTask('');
   live=[[],[],[],[],[],[]]; pend=[]; batchNo=0; saved=true; hist=[]; avgP={a:null,g:null}; avgN=0; lastM=null;
   setState(); refresh(); msg('Cleared.');                            // counters reset immediately
   await clearDb();
@@ -303,19 +357,24 @@ function localIso(ms){
   return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+'T'+p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSeconds())+'.'+String(d.getMilliseconds()).padStart(3,'0')+(o>=0?'+':'-')+p2(Math.floor(a/60))+':'+p2(a%60);
 }
 const wr=()=>{const v=$('wrist').value;return v?'_'+v:''};
-document.querySelectorAll('.tk').forEach(b=>b.onclick=()=>{if(!recording){msg('Start recording first.');return}marks.push({ms:Date.now(),task:b.dataset.t});if($('spk').checked)send([9,{rest:1,posture:2,action:3}[b.dataset.t]||0]).catch(()=>{});$('tkNow').textContent='Current: '+(b.dataset.t?b.textContent:'none')});
+document.querySelectorAll('.tk').forEach(b=>b.onclick=async()=>{
+  if(!recording){msg('Start recording first.');return}
+  const t=b.dataset.t;
+  if(!devTask){ marks.push({ms:Date.now(),task:t}); showTask(t); }          // older module software: time the mark here
+  if(devTask||$('spk').checked){ try{ await send([9,TNUM[t]||0,$('spk').checked?0:1]); }catch(e){ msg('Task not sent: '+e.message); } }
+});
 const uh=()=>{const v=($('uhid').value||'').replace(/[^A-Za-z0-9-]/g,'');return v?v+'_':''};
 function download(){
   const b=period();                         // evenly spaced timestamps from the fitted sample period
   const parts=['sample,time_s,datetime_local,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps,task\n'];
-  let mi=-1;const tk=ms=>{while(mi+1<marks.length&&marks[mi+1].ms<=ms)mi++;return mi>=0?marks[mi].task:''};
+  let mi=-1;const tk=(abs,ms)=>{while(mi+1<marks.length){const m=marks[mi+1];if(m.d!==undefined?m.d<=abs:m.ms<=ms)mi++;else break}return mi>=0?marks[mi].task:''};   // marks from the module use the device sample index, older ones the clock
   for(const R of recs){
     let s='';
     for(let i=0;i<R.n;i++){
       const idx=R.c+i, t=idx*b/1e6, k=i*6, v=R.v;
       s+=idx+','+t.toFixed(5)+','+localIso(startWall+t*1000)+','+
         (v[k]/ACC).toFixed(5)+','+(v[k+1]/ACC).toFixed(5)+','+(v[k+2]/ACC).toFixed(5)+','+
-        (v[k+3]/GYR).toFixed(4)+','+(v[k+4]/GYR).toFixed(4)+','+(v[k+5]/GYR).toFixed(4)+','+tk(startWall+t*1000)+'\n';
+        (v[k+3]/GYR).toFixed(4)+','+(v[k+4]/GYR).toFixed(4)+','+(v[k+5]/GYR).toFixed(4)+','+tk(cFirst+idx,startWall+t*1000)+'\n';
     }
     parts.push(s);
   }
@@ -382,21 +441,13 @@ function pick(k){
 }
 function renderMetric(){
   const h=hist.map(x=>x[sel]);
-  if(!lastM){ for(const id of ['pw','pf','pr','pm']) $(id).textContent='–'; $('pu').textContent=UNIT[sel]; drawSpark(h); drawSpec(null); return; }
+  if(!lastM){ for(const id of ['pw','pf','pr','pm']) $(id).textContent='–'; $('pu').textContent=UNIT[sel]; drawSpec(null); return; }
   const d=lastM[sel], r=d.power/BASE[sel];
   $('pw').textContent=fmtP(d.power); $('pu').textContent=UNIT[sel];
   $('pf').textContent=r>=3?d.peak.toFixed(1)+' Hz':'–';
   $('pr').textContent='×'+(r>=10?r.toFixed(0):r.toFixed(1));
   $('pm').textContent=fmtP(h.reduce((a,b)=>a+b,0)/h.length)+' / '+fmtP(h.reduce((a,b)=>Math.max(a,b),0));
-  drawSpark(h); drawSpec(lastM);
-}
-function drawSpark(all){
-  const f=fit($('cH')); if(!f.w) return; const {g,w,h}=f, v=all.slice(-120);
-  let top=BASE[sel]*2; for(const x of v) top=Math.max(top,x);
-  g.strokeStyle=css('--line'); g.setLineDash([4,4]); const by=h-2-BASE[sel]/top*(h-6); g.beginPath(); g.moveTo(0,by); g.lineTo(w,by); g.stroke(); g.setLineDash([]);
-  if(v.length<2) return;
-  g.strokeStyle=css('--ax'); g.lineWidth=2; g.beginPath();
-  v.forEach((x,i)=>{ const px=i/(v.length-1)*w, py=h-2-x/top*(h-6); i?g.lineTo(px,py):g.moveTo(px,py); }); g.stroke();
+  drawSpec(lastM);
 }
 function drawSpec(m){
   const f=fit($('cS')); if(!f.w) return; const {g,w,h}=f, FM=30, pl=6, pb=18, pw=w-pl-6, ph=h-pb-8;
@@ -414,7 +465,7 @@ function drawSpec(m){
 }
 
 /* ---- Autosave to IndexedDB: survives a tab crash, reload or phone sleep ---- */
-const metaNow=()=>({startWall,cFirst,tFirst,lastEnd,N,mx,my,Cxx,Cxy,total,lost,saved,marks});
+const metaNow=()=>({startWall,cFirst,tFirst,lastEnd,N,mx,my,Cxx,Cxy,total,lost,saved,marks,GYR});
 function dbOpen(){
   if(db) return Promise.resolve(db);
   return new Promise(res=>{
@@ -449,7 +500,7 @@ async function restore(){
   if(!m||!all||!all.length) return;
   all.sort((x,y)=>x.id-y.id); recs=[];
   for(const b of all) for(const it of b.items) recs.push(it);
-  ({startWall,cFirst,tFirst,lastEnd,N,mx,my,Cxx,Cxy,total,lost,saved}=m); marks=m.marks||[];
+  ({startWall,cFirst,tFirst,lastEnd,N,mx,my,Cxx,Cxy,total,lost,saved}=m); marks=m.marks||[]; if(m.GYR) GYR=m.GYR;
   batchNo=all[all.length-1].id+1;
   setState(); refresh();
   msg(`Restored an earlier recording (${total.toLocaleString()} samples, ${saved?'already downloaded':'not yet downloaded'}). Download it, or start a new one.`);
@@ -462,7 +513,7 @@ $('bRef').onclick=manualRefresh; $('bDl').onclick=download;
 setInterval(()=>{ if(recording){ stats(); } },200);
 setInterval(()=>{ if(recording){ tick1s(); if(rawOpen) table(); } },1000);
 addEventListener('resize',refresh);
-setState(); refresh(); restore();
+taskNote(); showTask(''); setState(); refresh(); restore();
 </script>
 </body>
 </html>
